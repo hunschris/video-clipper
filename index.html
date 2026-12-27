@@ -17,7 +17,17 @@ button:disabled{opacity:.4}
 input[type=number]{width:92px;background:#1c1c1f;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font-size:16px}
 select{background:#1c1c1f;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font-size:15px;flex:1}
 #srcInfo{color:#999;font-size:13px}
-input[type=range]{flex:1;accent-color:#0a84ff;height:32px}
+.timeline{position:relative;flex:1;height:32px;display:flex;align-items:center}
+.timelineTrack{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);height:8px;background:#333;border-radius:4px;pointer-events:none}
+.seg{position:absolute;top:0;bottom:0;background:#30d158;opacity:.8;border-radius:2px;transition:opacity .15s,background .15s}
+.seg.pending{background:rgba(10,132,255,.45);outline:1px solid #0a84ff}
+.seg.hl{background:#ffd60a;opacity:1;box-shadow:0 0 8px rgba(255,214,10,.9);z-index:2}
+input[type=range]{flex:1;width:100%;margin:0;height:32px;-webkit-appearance:none;appearance:none;background:transparent;position:relative;z-index:1}
+input[type=range]::-webkit-slider-runnable-track{height:8px;background:transparent}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:#0a84ff;border:2px solid #fff;margin-top:-7px}
+input[type=range]::-moz-range-track{height:8px;background:transparent}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#0a84ff;border:2px solid #fff}
+.clip.active{outline:2px solid #ffd60a}
 label{font-size:14px;color:#bbb}
 .clip{display:flex;align-items:center;gap:8px;background:#1c1c1f;border-radius:10px;padding:10px 12px;margin:8px 0}
 .clip .t{flex:1;font-variant-numeric:tabular-nums}.clip button{padding:6px 10px}
@@ -36,7 +46,8 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div id="editor" style="display:none">
 <video id="v" playsinline controls></video>
 <div class="row"><button id="play">▶︎ 播放</button><span id="time">0.0 / 0.0 秒</span></div>
-<div class="row"><input type="range" id="scrub" min="0" max="1000" value="0"></div>
+<div class="row"><div class="timeline"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
+<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段</small></div>
 <div class="row">
 <label>開始</label><input type="number" id="start" step="0.1" min="0" value="0">
 <button id="setStart">用目前位置</button>
@@ -64,7 +75,16 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 </div>
 <script>
 const $=id=>document.getElementById(id),v=$('v');
-let clips=[],srcName='video',srcFile=null;
+let clips=[],srcName='video',srcFile=null,activeClip=-1;
+function segStyle(s,e){const d=v.duration||1;
+ return `left:calc(11px + (100% - 22px) * ${(s/d).toFixed(5)});width:calc((100% - 22px) * ${Math.max(0,(e-s)/d).toFixed(5)})`;}
+function drawSegments(){
+ if(!v.duration){$('segments').innerHTML='';return;}
+ let h=clips.map((c,i)=>`<div class="seg${i===activeClip?' hl':''}" style="${segStyle(c.s,c.e)}"></div>`).join('');
+ const s=parseFloat($('start').value),e=parseFloat($('end').value);
+ if(e>s)h+=`<div class="seg pending" style="${segStyle(s,Math.min(e,v.duration))}"></div>`;
+ $('segments').innerHTML=h;
+}
 const fmt=s=>s.toFixed(1);
 $('file').onchange=e=>{
  const f=e.target.files[0];if(!f)return;
@@ -72,7 +92,7 @@ $('file').onchange=e=>{
  v.src=URL.createObjectURL(f);
  $('fileLabel').textContent='📁 '+f.name+'（撳度換片）';
  $('editor').style.display='block';clips=[];render();
- v.onloadedmetadata=()=>{$('end').value=fmt(Math.min(10,v.duration));updTime();updSrcInfo();};
+ v.onloadedmetadata=()=>{$('end').value=fmt(Math.min(10,v.duration));updTime();updSrcInfo();drawSegments();};
 };
 function srcBitrate(){ // bps, estimated from file size / duration (video+audio)
  return (srcFile&&v.duration)?srcFile.size*8/v.duration:0;
@@ -95,8 +115,9 @@ v.ontimeupdate=updTime;
 $('scrub').oninput=e=>{if(v.duration)v.currentTime=e.target.value/1000*v.duration;};
 $('play').onclick=()=>{v.paused?v.play():v.pause();};
 v.onplay=()=>$('play').textContent='⏸ 暫停';v.onpause=()=>$('play').textContent='▶︎ 播放';
-$('setStart').onclick=()=>$('start').value=fmt(v.currentTime);
-$('setEnd').onclick=()=>$('end').value=fmt(v.currentTime);
+$('setStart').onclick=()=>{$('start').value=fmt(v.currentTime);drawSegments();};
+$('setEnd').onclick=()=>{$('end').value=fmt(v.currentTime);drawSegments();};
+$('start').oninput=$('end').oninput=drawSegments;
 let previewEnd=null;
 $('previewClip').onclick=()=>{const s=parseFloat($('start').value),e=parseFloat($('end').value);
  if(!(e>s))return msg('結束時間要大過開始時間');v.currentTime=s;previewEnd=e;v.play();};
@@ -110,19 +131,28 @@ $('addClip').onclick=()=>{
 };
 function render(){
  $('clips').innerHTML=clips.map((c,i)=>
- `<div class="clip"><span class="t">${i+1}. ${fmt(c.s)}s → ${fmt(c.e)}s（${fmt(c.e-c.s)}秒）</span>
+ `<div class="clip${i===activeClip?' active':''}" data-i="${i}"><span class="t">${i+1}. ${fmt(c.s)}s → ${fmt(c.e)}s（${fmt(c.e-c.s)}秒）</span>
  <button data-a="up" data-i="${i}">↑</button><button data-a="down" data-i="${i}">↓</button>
  <button data-a="edit" data-i="${i}">改</button><button data-a="del" data-i="${i}">✕</button></div>`).join('');
  const tot=clips.reduce((a,c)=>a+c.e-c.s,0);
  $('total').textContent=`共 ${clips.length} 段，總長 ${fmt(tot)} 秒`;
  $('export').disabled=!clips.length;
  document.querySelectorAll('#clips button').forEach(b=>b.onclick=()=>{
-  const i=+b.dataset.i,a=b.dataset.a;
+  const i=+b.dataset.i,a=b.dataset.a;activeClip=-1;
   if(a==='del')clips.splice(i,1);
   if(a==='up'&&i>0)[clips[i-1],clips[i]]=[clips[i],clips[i-1]];
   if(a==='down'&&i<clips.length-1)[clips[i+1],clips[i]]=[clips[i],clips[i+1]];
   if(a==='edit'){$('start').value=fmt(clips[i].s);$('end').value=fmt(clips[i].e);clips.splice(i,1);msg('已載入上面，改完撳「加入片段」');}
   render();});
+ document.querySelectorAll('#clips .clip').forEach(el=>{
+  const i=+el.dataset.i;
+  const on=()=>{activeClip=i;el.classList.add('active');drawSegments();};
+  const off=()=>{if(activeClip===i){activeClip=-1;el.classList.remove('active');drawSegments();}};
+  el.addEventListener('pointerenter',on);
+  el.addEventListener('pointerleave',off);
+  el.addEventListener('click',e=>{if(e.target.tagName!=='BUTTON'){on();v.currentTime=clips[i].s;}});
+ });
+ drawSegments();
 }
 function pickMime(){
  const list=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'];
