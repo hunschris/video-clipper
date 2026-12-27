@@ -42,7 +42,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <body>
 <h1>🎬 影片剪接</h1>
 <div class="sub">匯入一條片，set幾個時間段，一次過拼接匯出。本機處理，唔上傳。</div>
-<label class="file" id="fileLabel">📁 揀影片<input type="file" id="file" accept="video/*" hidden></label>
+<label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
 <video id="v" playsinline controls></video>
 <div class="row"><button id="play">▶︎ 播放</button><span id="time">0.0 / 0.0 秒</span></div>
@@ -58,7 +58,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 </div>
 <div class="row"><button id="previewClip">▶︎ 預覽呢段</button><button id="addClip" style="flex:1">＋ 加入片段</button></div>
 <div id="clips"></div>
-<div class="row"><b id="total">共 0 段，總長 0.0 秒</b></div>
+<div class="row"><b id="total" style="flex:1">共 0 段，總長 0.0 秒</b><button id="clearAll" style="color:#ff453a;border-color:#ff453a">🗑 全部清除</button></div>
 <div class="row"><span id="srcInfo"></span></div>
 <div class="row"><label>匯出質素</label>
 <select id="quality">
@@ -75,7 +75,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 </div>
 <script>
 const $=id=>document.getElementById(id),v=$('v');
-let clips=[],srcName='video',srcFile=null,activeClip=-1;
+let clips=[],srcName='video',srcFile=null,activeClip=-1,srcUrl=null;
 function segStyle(s,e){const d=v.duration||1;
  return `left:calc(11px + (100% - 22px) * ${(s/d).toFixed(5)});width:calc((100% - 22px) * ${Math.max(0,(e-s)/d).toFixed(5)})`;}
 function drawSegments(){
@@ -86,14 +86,16 @@ function drawSegments(){
  $('segments').innerHTML=h;
 }
 const fmt=s=>s.toFixed(1);
-$('file').onchange=e=>{
+const fileChosen=e=>{
  const f=e.target.files[0];if(!f)return;
  srcName=f.name.replace(/\.[^.]+$/,'');srcFile=f;
- v.src=URL.createObjectURL(f);
- $('fileLabel').textContent='📁 '+f.name+'（撳度換片）';
- $('editor').style.display='block';clips=[];render();
+ if(srcUrl)URL.revokeObjectURL(srcUrl);
+ srcUrl=URL.createObjectURL(f);v.src=srcUrl;
+ $('fileName').textContent='📁 '+f.name+'（撳度換片）';
+ $('editor').style.display='block';clips=[];activeClip=-1;render();
  v.onloadedmetadata=()=>{$('end').value=fmt(Math.min(10,v.duration));updTime();updSrcInfo();drawSegments();};
 };
+$('file').onchange=fileChosen;
 function srcBitrate(){ // bps, estimated from file size / duration (video+audio)
  return (srcFile&&v.duration)?srcFile.size*8/v.duration:0;
 }
@@ -154,6 +156,22 @@ function render(){
  });
  drawSegments();
 }
+$('clearAll').onclick=()=>{
+ if(!confirm('確定全部清除？所有片段同已匯入影片都會移除，回到初始狀態。'))return;
+ clips=[];activeClip=-1;previewEnd=null;srcFile=null;srcName='video';
+ v.pause();v.removeAttribute('src');v.load();
+ if(srcUrl){URL.revokeObjectURL(srcUrl);srcUrl=null;}
+ $('file').value='';
+ $('fileName').textContent='📁 揀影片';
+ $('start').value=0;$('end').value=0;$('scrub').value=0;
+ $('quality').value='source';
+ $('result').innerHTML='';msg('');
+ $('prog').style.display='none';$('progBar').style.width='0%';
+ $('srcInfo').textContent='';$('segments').innerHTML='';
+ $('time').textContent='0.0 / 0.0 秒';
+ render();
+ $('editor').style.display='none';
+};
 function pickMime(){
  const list=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'];
  return list.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
