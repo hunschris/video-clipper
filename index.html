@@ -28,6 +28,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 input[type=range]::-moz-range-track{height:8px;background:transparent}
 input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#0a84ff;border:2px solid #fff}
 .clip.active{outline:2px solid #ffd60a}
+.seekBtn{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 label{font-size:14px;color:#bbb}
 .clip{display:flex;align-items:center;gap:8px;background:#1c1c1f;border-radius:10px;padding:10px 12px;margin:8px 0}
 .clip .t{flex:1;font-variant-numeric:tabular-nums}.clip button{padding:6px 10px}
@@ -45,7 +46,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
 <video id="v" playsinline controls></video>
-<div class="row"><button id="play">▶︎ 播放</button><span id="time">0.0 / 0.0 秒</span></div>
+<div class="row"><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
 <div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段</small></div>
 <div class="row">
@@ -117,6 +118,65 @@ v.ontimeupdate=updTime;
 $('scrub').oninput=e=>{if(v.duration)v.currentTime=e.target.value/1000*v.duration;};
 $('play').onclick=()=>{v.paused?v.play():v.pause();};
 v.onplay=()=>$('play').textContent='⏸ 暫停';v.onpause=()=>$('play').textContent='▶︎ 播放';
+// 左右掣／鍵盤箭咀：撳一下跳1秒，撳實連續快進／快退（越撳越快），放開即停
+function seekBy(sec){
+ if(!v.duration)return;
+ previewEnd=null;
+ v.currentTime=Math.min(v.duration,Math.max(0,v.currentTime+sec));
+ updTime();
+}
+let hold=null; // {dir,source,t0,last,timer}
+function stopHold(source){
+ if(!hold||(source&&hold.source!==source))return;
+ clearInterval(hold.timer);hold=null;
+}
+function startHold(dir,source){
+ if(!v.duration)return;
+ stopHold();
+ seekBy(dir*1); // 單撳＝1秒
+ const t0=performance.now();let last=t0;
+ const timer=setInterval(()=>{
+  const now=performance.now(),held=(now-t0)/1000;
+  if(held<0.35){last=now;return;} // 短撳唔連跳
+  const speed=held<1?4:held<2?8:held<4?16:32; // 倍速，逐步加速
+  seekBy(dir*speed*(now-last)/1000);
+  last=now;
+ },50);
+ hold={dir,source,timer};
+}
+function bindSeekButton(id,dir){
+ const b=$(id);let suppressClickUntil=0;
+ b.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  e.preventDefault();
+  try{b.setPointerCapture(e.pointerId);}catch(_){}
+  suppressClickUntil=Date.now()+1000;
+  startHold(dir,id);
+ });
+ const stop=()=>{suppressClickUntil=Date.now()+500;stopHold(id);};
+ b.addEventListener('pointerup',stop);
+ b.addEventListener('pointercancel',stop);
+ b.addEventListener('contextmenu',e=>e.preventDefault());
+ b.addEventListener('click',()=>{ // 鍵盤Enter／空白鍵啟動時冇pointerdown
+  if(Date.now()<suppressClickUntil)return;
+  seekBy(dir*1);
+ });
+}
+bindSeekButton('seekBack',-1);
+bindSeekButton('seekFwd',1);
+document.addEventListener('keydown',e=>{
+ if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
+ const t=e.target;
+ if(t&&((t.tagName==='INPUT'&&t.type!=='range')||t.tagName==='SELECT'||t.tagName==='TEXTAREA'||t.isContentEditable))return;
+ if($('editor').style.display==='none'||!v.duration)return;
+ e.preventDefault();
+ if(e.repeat)return; // 連跳由timer負責，唔靠鍵盤repeat
+ startHold(e.key==='ArrowLeft'?-1:1,'key:'+e.key);
+});
+document.addEventListener('keyup',e=>{
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight')stopHold('key:'+e.key);
+});
+window.addEventListener('blur',()=>stopHold());
 $('setStart').onclick=()=>{$('start').value=fmt(v.currentTime);drawSegments();};
 $('setEnd').onclick=()=>{$('end').value=fmt(v.currentTime);drawSegments();};
 $('start').oninput=$('end').oninput=drawSegments;
@@ -158,6 +218,7 @@ function render(){
 }
 $('clearAll').onclick=()=>{
  if(!confirm('確定全部清除？所有片段同已匯入影片都會移除，回到初始狀態。'))return;
+ stopHold();
  clips=[];activeClip=-1;previewEnd=null;srcFile=null;srcName='video';
  v.pause();v.removeAttribute('src');v.load();
  if(srcUrl){URL.revokeObjectURL(srcUrl);srcUrl=null;}
