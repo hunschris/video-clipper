@@ -9,7 +9,12 @@
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang TC",sans-serif;background:#111;color:#eee;padding:env(safe-area-inset-top) 14px calc(20px + env(safe-area-inset-bottom))}
 h1{font-size:22px;margin:14px 0 4px}.sub{color:#999;font-size:13px;margin-bottom:14px}
-video{width:100%;border-radius:12px;background:#000;max-height:46vh}
+video{width:100%;border-radius:12px;background:#000;max-height:46vh;display:block}
+.videoWrap{position:relative}
+#seekPreview{position:absolute;left:10px;bottom:10px;background:rgba(0,0,0,.78);border:1px solid rgba(255,255,255,.35);border-radius:10px;padding:6px;display:none;pointer-events:none;z-index:3}
+#seekPreview.show{display:block}
+#seekThumb{width:144px;height:auto;display:block;border-radius:6px;background:#000}
+#seekPreviewTime{text-align:center;font-size:15px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
 button{background:#2a2a2e;color:#eee;border:1px solid #444;border-radius:10px;padding:10px 14px;font-size:15px}
 button:active{background:#3a3a40}button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff;font-weight:600;width:100%;padding:14px;font-size:17px}
 button:disabled{opacity:.4}
@@ -47,7 +52,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div class="sub">匯入一條片，set幾個時間段，一次過拼接匯出。本機處理，唔上傳。</div>
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
-<video id="v" playsinline controls title="滑鼠滾輪：上退／下進1秒（Shift 10秒）；中鍵撳實左右拖：scrub"></video>
+<div class="videoWrap"><video id="v" playsinline controls title="滑鼠滾輪：上退／下進1秒（Shift 10秒）；中鍵撳實左右拖：scrub"></video><div id="seekPreview"><canvas id="seekThumb" width="192" height="108"></canvas><div id="seekPreviewTime">0.0 秒</div></div></div>
 <div class="row"><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進1秒（Shift 10秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
 <div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格1秒（Shift 10秒）；中鍵撳實左右拖 scrub</small></div>
@@ -91,6 +96,7 @@ function drawSegments(){
 const fmt=s=>s.toFixed(1);
 const fileChosen=e=>{
  const f=e.target.files[0];if(!f)return;
+ cancelSeekPreview();
  srcName=f.name.replace(/\.[^.]+$/,'');srcFile=f;
  if(srcUrl)URL.revokeObjectURL(srcUrl);
  srcUrl=URL.createObjectURL(f);v.src=srcUrl;
@@ -114,18 +120,95 @@ function updSrcInfo(){
  const mbps=srcBitrate()/1e6;
  $('srcInfo').textContent=`原片：${v.videoWidth}×${v.videoHeight}，碼率約 ${mbps.toFixed(1)} Mbps（估算，含音訊）`;
 }
-function updTime(){$('time').textContent=fmt(v.currentTime)+' / '+fmt(v.duration||0)+' 秒';
- if(v.duration)$('scrub').value=v.currentTime/v.duration*1000;}
+// ---- Seek 預覽管理：合併快速連續 seek，只保留最新目標，等 seeked 先發下一個，
+// 避免解碼器排隊塞住、預覽畫面跟唔上。拖動期間即時顯示目標時間＋最後成功解碼幀縮圖。
+let seekTarget=null,seekInFlight=false,seekApprox=false,seekRaf=0,seekHideTimer=0,seekFallbackTimer=0,thumbRvfc=0;
+const effectiveTime=()=>seekTarget!==null?seekTarget:v.currentTime;
+function updTime(){const t=effectiveTime();
+ $('time').textContent=fmt(t)+' / '+fmt(v.duration||0)+' 秒';
+ if(v.duration)$('scrub').value=t/v.duration*1000;}
 v.ontimeupdate=updTime;
-$('scrub').oninput=e=>{if(v.duration)v.currentTime=e.target.value/1000*v.duration;};
+function showSeekPreview(t){
+ $('seekPreviewTime').textContent=fmt(t)+' 秒';
+ $('seekPreview').classList.add('show');
+ clearTimeout(seekHideTimer);
+}
+function hideSeekPreviewSoon(){
+ clearTimeout(seekHideTimer);
+ seekHideTimer=setTimeout(()=>$('seekPreview').classList.remove('show'),700);
+}
+function captureThumb(){
+ if(!v.videoWidth)return;
+ const cv=$('seekThumb'),ctx=cv.getContext('2d');
+ const h=Math.max(2,Math.round(192*v.videoHeight/v.videoWidth));
+ if(cv.height!==h)cv.height=h;
+ try{ctx.drawImage(v,0,0,cv.width,cv.height);}catch(_){}
+}
+function scheduleThumb(){
+ // requestVideoFrameCallback：等新幀真係呈現先抓；唔支援／冇觸發就用逾時後備
+ if(v.requestVideoFrameCallback){
+  if(thumbRvfc&&v.cancelVideoFrameCallback)v.cancelVideoFrameCallback(thumbRvfc);
+  let done=false;
+  thumbRvfc=v.requestVideoFrameCallback(()=>{done=true;captureThumb();});
+  setTimeout(()=>{if(!done)captureThumb();},150);
+ }else requestAnimationFrame(captureThumb);
+}
+function issueSeek(){
+ seekRaf=0;
+ if(seekTarget===null||seekInFlight||!v.duration)return;
+ const t=seekTarget;
+ if(Math.abs(t-v.currentTime)<0.01){settleSeek();return;}
+ seekInFlight=true;
+ // 拖動中用 fastSeek（如支援）換取反應速度，放開時再精確 seek 到目標
+ if(seekApprox&&v.fastSeek)v.fastSeek(t);else v.currentTime=t;
+ clearTimeout(seekFallbackTimer);
+ seekFallbackTimer=setTimeout(()=>{ // seeked 冇嚟（例如目標冇變）都唔好卡死
+  if(seekInFlight){seekInFlight=false;afterSeeked();}
+ },400);
+}
+function afterSeeked(){
+ scheduleThumb();
+ if(seekTarget===null)return;
+ if(Math.abs(seekTarget-v.currentTime)>0.05){issueSeek();return;} // 期間有更新目標，即刻追
+ settleSeek();
+}
+function settleSeek(){
+ seekTarget=null;seekApprox=false;
+ updTime();hideSeekPreviewSoon();
+}
+function requestSeek(t,approx){
+ if(!v.duration)return;
+ previewEnd=null;
+ seekTarget=Math.min(v.duration,Math.max(0,t));
+ seekApprox=!!approx;
+ showSeekPreview(seekTarget);
+ updTime(); // 時間標籤／時間軸即時跟目標，唔等解碼
+ if(!seekRaf)seekRaf=requestAnimationFrame(issueSeek); // 同一幀內多次請求合併成一次
+}
+function flushSeek(){ // 放開拖動：精確 seek 到最終目標
+ if(seekTarget===null)return;
+ seekApprox=false;
+ if(!seekInFlight)issueSeek();
+}
+function cancelSeekPreview(){
+ seekTarget=null;seekApprox=false;
+ if(seekRaf){cancelAnimationFrame(seekRaf);seekRaf=0;}
+ $('seekPreview').classList.remove('show');
+}
+v.addEventListener('seeked',()=>{
+ if(!seekInFlight)return; // 其他途徑（預覽片段／匯出）嘅 seek 唔干預
+ seekInFlight=false;clearTimeout(seekFallbackTimer);
+ afterSeeked();
+});
+$('scrub').oninput=e=>{if(v.duration)requestSeek(e.target.value/1000*v.duration,true);};
+$('scrub').onchange=()=>flushSeek();
 $('play').onclick=()=>{v.paused?v.play():v.pause();};
 v.onplay=()=>$('play').textContent='⏸ 暫停';v.onpause=()=>$('play').textContent='▶︎ 播放';
 // 左右掣／鍵盤箭咀：撳一下跳1秒，撳實連續快進／快退（越撳越快），放開即停
 function seekBy(sec){
  if(!v.duration)return;
- previewEnd=null;
- v.currentTime=Math.min(v.duration,Math.max(0,v.currentTime+sec));
- updTime();
+ // 以最新目標（而非未解碼完嘅 currentTime）做基準，快速連撳／滾輪先唔會漏步
+ requestSeek(effectiveTime()+sec);
 }
 let hold=null; // {dir,source,t0,last,timer}
 function stopHold(source){
@@ -182,10 +265,7 @@ window.addEventListener('blur',()=>stopHold());
 // 滑鼠控制（只喺影片／時間軸生效，唔阻頁面其他位置捲動）：
 // 滾輪上退、下進，每格1秒，Shift每格10秒；中鍵撳實左右拖 scrub
 function seekTo(t){
- if(!v.duration)return;
- previewEnd=null;
- v.currentTime=Math.min(v.duration,Math.max(0,t));
- updTime();
+ requestSeek(t,true); // 中鍵拖動中：近似 seek 求反應，放開時 flushSeek 精確定位
 }
 let wheelAcc=0,wheelLast=0;
 function onWheelSeek(e){
@@ -224,7 +304,7 @@ function startMiddleDrag(e,mode){
  stopHold();
  const el=e.currentTarget;
  try{el.setPointerCapture(e.pointerId);}catch(_){}
- middleDrag={pointerId:e.pointerId,mode,startX:e.clientX,startTime:v.currentTime,
+ middleDrag={pointerId:e.pointerId,mode,startX:e.clientX,startTime:effectiveTime(),
   wasPlaying:!v.paused,rect:el.getBoundingClientRect()};
  if(middleDrag.wasPlaying)v.pause(); // scrub期間暫停，放開再播返
  document.body.classList.add('middleScrubbing');
@@ -246,6 +326,7 @@ function endMiddleDrag(e){
  e.preventDefault();
  const resume=middleDrag.wasPlaying;
  middleDrag=null;
+ flushSeek();
  document.body.classList.remove('middleScrubbing');
  if(resume)v.play();
 }
@@ -261,12 +342,12 @@ for(const [el,mode] of [[v,'video'],[$('timeline'),'timeline']]){
 window.addEventListener('blur',()=>{
  if(middleDrag){middleDrag=null;document.body.classList.remove('middleScrubbing');}
 });
-$('setStart').onclick=()=>{$('start').value=fmt(v.currentTime);drawSegments();};
-$('setEnd').onclick=()=>{$('end').value=fmt(v.currentTime);drawSegments();};
+$('setStart').onclick=()=>{$('start').value=fmt(effectiveTime());drawSegments();};
+$('setEnd').onclick=()=>{$('end').value=fmt(effectiveTime());drawSegments();};
 $('start').oninput=$('end').oninput=drawSegments;
 let previewEnd=null;
 $('previewClip').onclick=()=>{const s=parseFloat($('start').value),e=parseFloat($('end').value);
- if(!(e>s))return msg('結束時間要大過開始時間');v.currentTime=s;previewEnd=e;v.play();};
+ if(!(e>s))return msg('結束時間要大過開始時間');cancelSeekPreview();v.currentTime=s;previewEnd=e;v.play();};
 v.addEventListener('timeupdate',()=>{if(previewEnd&&v.currentTime>=previewEnd){v.pause();previewEnd=null;}});
 function msg(t){$('msg').textContent=t;}
 $('addClip').onclick=()=>{
@@ -296,13 +377,13 @@ function render(){
   const off=()=>{if(activeClip===i){activeClip=-1;el.classList.remove('active');drawSegments();}};
   el.addEventListener('pointerenter',on);
   el.addEventListener('pointerleave',off);
-  el.addEventListener('click',e=>{if(e.target.tagName!=='BUTTON'){on();v.currentTime=clips[i].s;}});
+  el.addEventListener('click',e=>{if(e.target.tagName!=='BUTTON'){on();cancelSeekPreview();v.currentTime=clips[i].s;}});
  });
  drawSegments();
 }
 $('clearAll').onclick=()=>{
  if(!confirm('確定全部清除？所有片段同已匯入影片都會移除，回到初始狀態。'))return;
- stopHold();
+ stopHold();cancelSeekPreview();
  clips=[];activeClip=-1;previewEnd=null;srcFile=null;srcName='video';
  v.pause();v.removeAttribute('src');v.load();
  if(srcUrl){URL.revokeObjectURL(srcUrl);srcUrl=null;}
@@ -361,7 +442,7 @@ async function exportRecord(){
  const ext=type.includes('webm')?'webm':'mp4';
  const blob=new Blob(chunks,{type});
  const url=URL.createObjectURL(blob);
- const name=srcName+'-剪接.'+ext;
+ const name=srcName+'_Clip.'+ext;
  $('progBar').style.width='100%';msg('匯出完成！');
  $('result').innerHTML=`<a class="dl" href="${url}" download="${name}">⬇ 下載 ${name}（${(blob.size/1048576).toFixed(1)} MB）</a>
  <video src="${url}" controls playsinline style="margin-top:10px"></video>`;
@@ -373,7 +454,7 @@ async function exportRecord(){
 };
 // ---- Fast export: WebCodecs via mediabunny (frame-by-frame, faster than realtime) ----
 function showResult(blob,ext){
- const url=URL.createObjectURL(blob),name=srcName+'-剪接.'+ext;
+ const url=URL.createObjectURL(blob),name=srcName+'_Clip.'+ext;
  $('progBar').style.width='100%';
  $('result').innerHTML=`<a class="dl" href="${url}" download="${name}">⬇ 下載 ${name}（${(blob.size/1048576).toFixed(1)} MB）</a>
  <video src="${url}" controls playsinline style="margin-top:10px"></video>`;
@@ -394,24 +475,36 @@ async function exportFast(){
  const hasAudio=!!aTrack&&await aTrack.canDecode()&&!!await mb.getFirstEncodableAudioCodec(['aac']);
  const target=new mb.BufferTarget();
  const output=new mb.Output({format:new mb.Mp4OutputFormat(),target});
- const vSource=new mb.VideoSampleSource({codec:'avc',bitrate:exportBitrate(),keyFrameInterval:2});
+ const vSource=new mb.VideoSampleSource({codec:'avc',bitrate:exportBitrate(),keyFrameInterval:2,hardwareAcceleration:'prefer-hardware'});
  output.addVideoTrack(vSource);
  let aSource=null;
  if(hasAudio){aSource=new mb.AudioSampleSource({codec:'aac',bitrate:128000});output.addAudioTrack(aSource);}
  await output.start();
  const total=clips.reduce((a,c)=>a+c.e-c.s,0);let offset=0;
- const vSink=new mb.VideoSampleSink(vTrack);
+ const vSink=new mb.VideoSampleSink(vTrack,{hardwareAcceleration:'prefer-hardware'});
  const aSink=hasAudio?new mb.AudioSampleSink(aTrack):null;
+ let lastPct=-1;
  for(const c of clips){
-  for await(const sample of vSink.samples(c.s,c.e)){
-   const rel=Math.max(0,sample.timestamp-c.s);
-   sample.setTimestamp(offset+rel);
-   await vSource.add(sample);
-   sample.close();
-   const pct=Math.min(99,Math.round((offset+rel)/total*100));
-   $('progBar').style.width=pct+'%';msg(`快速匯出中… ${pct}%`);
-  }
-  if(aSink){
+  const clipOffset=offset;
+  // 影像：解碼唔等編碼完成先解下一幀，維持最多6幀pipeline（VideoFrame直接傳，冇canvas拷貝）
+  const doVideo=async()=>{
+   const pending=[];
+   for await(const sample of vSink.samples(c.s,c.e)){
+    const rel=Math.max(0,sample.timestamp-c.s);
+    sample.setTimestamp(clipOffset+rel);
+    const pr=vSource.add(sample).then(()=>sample.close());
+    pr.catch(()=>{}); // 避免其餘pending未處理rejection，錯誤仍由下面await拋出
+    pending.push(pr);
+    if(pending.length>=6)await pending.shift();
+    const pct=Math.min(99,Math.round((clipOffset+rel)/total*100));
+    if(pct!==lastPct){lastPct=pct;$('progBar').style.width=pct+'%';msg(`快速匯出中… ${pct}%`);}
+   }
+   await Promise.all(pending);
+  };
+  // 音訊同影像並行處理，唔使等影像完成先開始
+  const doAudio=async()=>{
+   if(!aSink)return;
+   const pending=[];
    for await(const sample of aSink.samples(c.s,c.e)){
     let smp=sample;
     const sr=sample.sampleRate;
@@ -419,11 +512,15 @@ async function exportFast(){
     const endF=Math.min(sample.numberOfFrames,Math.round((c.e-sample.timestamp)*sr));
     if(endF<=startF){sample.close();continue;}
     if(startF>0||endF<sample.numberOfFrames){smp=sample.trim(startF,endF);sample.close();}
-    smp.setTimestamp(offset+Math.max(0,smp.timestamp-c.s));
-    await aSource.add(smp);
-    smp.close();
+    smp.setTimestamp(clipOffset+Math.max(0,smp.timestamp-c.s));
+    const pr=aSource.add(smp).then(()=>smp.close());
+    pr.catch(()=>{});
+    pending.push(pr);
+    if(pending.length>=8)await pending.shift();
    }
-  }
+   await Promise.all(pending);
+  };
+  await Promise.all([doVideo(),doAudio()]);
   offset+=c.e-c.s;
  }
  await output.finalize();
@@ -431,6 +528,7 @@ async function exportFast(){
  return {blob:new Blob([target.buffer],{type:'video/mp4'}),audioDropped:!!aTrack&&!hasAudio};
 }
 $('export').onclick=async()=>{
+ cancelSeekPreview();
  $('export').disabled=true;$('result').innerHTML='';
  $('prog').style.display='block';$('progBar').style.width='0%';
  const t0=performance.now();
