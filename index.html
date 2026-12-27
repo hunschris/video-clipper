@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>影片剪接</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang TC",sans-serif;background:#111;color:#eee;padding:env(safe-area-inset-top) 14px calc(20px + env(safe-area-inset-bottom))}
+h1{font-size:22px;margin:14px 0 4px}.sub{color:#999;font-size:13px;margin-bottom:14px}
+video{width:100%;border-radius:12px;background:#000;max-height:46vh}
+button{background:#2a2a2e;color:#eee;border:1px solid #444;border-radius:10px;padding:10px 14px;font-size:15px}
+button:active{background:#3a3a40}button.primary{background:#0a84ff;border-color:#0a84ff;color:#fff;font-weight:600;width:100%;padding:14px;font-size:17px}
+button:disabled{opacity:.4}
+.row{display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap}
+input[type=number]{width:92px;background:#1c1c1f;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font-size:16px}
+input[type=range]{flex:1;accent-color:#0a84ff;height:32px}
+label{font-size:14px;color:#bbb}
+.clip{display:flex;align-items:center;gap:8px;background:#1c1c1f;border-radius:10px;padding:10px 12px;margin:8px 0}
+.clip .t{flex:1;font-variant-numeric:tabular-nums}.clip button{padding:6px 10px}
+#prog{height:8px;background:#333;border-radius:4px;overflow:hidden;display:none;margin:10px 0}
+#progBar{height:100%;width:0;background:#0a84ff;transition:width .2s}
+#msg{color:#ffd60a;font-size:14px;min-height:20px;margin:8px 0}
+a.dl{display:block;text-align:center;background:#30d158;color:#000;font-weight:700;border-radius:10px;padding:14px;text-decoration:none;margin-top:10px}
+.file{display:block;text-align:center;background:#2a2a2e;border:1px dashed #666;border-radius:12px;padding:18px;font-size:16px}
+small{color:#888;line-height:1.6;display:block;margin-top:14px}
+</style>
+</head>
+<body>
+<h1>🎬 影片剪接</h1>
+<div class="sub">匯入一條片，set幾個時間段，一次過拼接匯出。本機處理，唔上傳。</div>
+<label class="file" id="fileLabel">📁 揀影片<input type="file" id="file" accept="video/*" hidden></label>
+<div id="editor" style="display:none">
+<video id="v" playsinline controls></video>
+<div class="row"><button id="play">▶︎ 播放</button><span id="time">0.0 / 0.0 秒</span></div>
+<div class="row"><input type="range" id="scrub" min="0" max="1000" value="0"></div>
+<div class="row">
+<label>開始</label><input type="number" id="start" step="0.1" min="0" value="0">
+<button id="setStart">用目前位置</button>
+</div>
+<div class="row">
+<label>結束</label><input type="number" id="end" step="0.1" min="0" value="0">
+<button id="setEnd">用目前位置</button>
+</div>
+<div class="row"><button id="previewClip">▶︎ 預覽呢段</button><button id="addClip" style="flex:1">＋ 加入片段</button></div>
+<div id="clips"></div>
+<div class="row"><b id="total">共 0 段，總長 0.0 秒</b></div>
+<div id="prog"><div id="progBar"></div></div>
+<div id="msg"></div>
+<button class="primary" id="export" disabled>匯出新影片</button>
+<div id="result"></div>
+<small>匯出係即時錄製：總長幾多秒就要等幾耐，期間唔好切去其他app、唔好鎖屏。輸出解像度同原片一樣（上限1920闊），格式跟瀏覽器支援（iPhone通常MP4）。</small>
+</div>
+<script>
+const $=id=>document.getElementById(id),v=$('v');
+let clips=[],srcName='video';
+const fmt=s=>s.toFixed(1);
+$('file').onchange=e=>{
+ const f=e.target.files[0];if(!f)return;
+ srcName=f.name.replace(/\.[^.]+$/,'');
+ v.src=URL.createObjectURL(f);
+ $('fileLabel').textContent='📁 '+f.name+'（撳度換片）';
+ $('editor').style.display='block';clips=[];render();
+ v.onloadedmetadata=()=>{$('end').value=fmt(Math.min(10,v.duration));updTime()};
+};
+function updTime(){$('time').textContent=fmt(v.currentTime)+' / '+fmt(v.duration||0)+' 秒';
+ if(v.duration)$('scrub').value=v.currentTime/v.duration*1000;}
+v.ontimeupdate=updTime;
+$('scrub').oninput=e=>{if(v.duration)v.currentTime=e.target.value/1000*v.duration;};
+$('play').onclick=()=>{v.paused?v.play():v.pause();};
+v.onplay=()=>$('play').textContent='⏸ 暫停';v.onpause=()=>$('play').textContent='▶︎ 播放';
+$('setStart').onclick=()=>$('start').value=fmt(v.currentTime);
+$('setEnd').onclick=()=>$('end').value=fmt(v.currentTime);
+let previewEnd=null;
+$('previewClip').onclick=()=>{const s=parseFloat($('start').value),e=parseFloat($('end').value);
+ if(!(e>s))return msg('結束時間要大過開始時間');v.currentTime=s;previewEnd=e;v.play();};
+v.addEventListener('timeupdate',()=>{if(previewEnd&&v.currentTime>=previewEnd){v.pause();previewEnd=null;}});
+function msg(t){$('msg').textContent=t;}
+$('addClip').onclick=()=>{
+ const s=parseFloat($('start').value),e=parseFloat($('end').value);
+ if(isNaN(s)||isNaN(e)||e<=s)return msg('時間唔啱：結束要大過開始');
+ if(e>v.duration+0.05)return msg('結束時間超過影片長度 '+fmt(v.duration)+' 秒');
+ clips.push({s,e});msg('');render();
+};
+function render(){
+ $('clips').innerHTML=clips.map((c,i)=>
+ `<div class="clip"><span class="t">${i+1}. ${fmt(c.s)}s → ${fmt(c.e)}s（${fmt(c.e-c.s)}秒）</span>
+ <button data-a="up" data-i="${i}">↑</button><button data-a="down" data-i="${i}">↓</button>
+ <button data-a="edit" data-i="${i}">改</button><button data-a="del" data-i="${i}">✕</button></div>`).join('');
+ const tot=clips.reduce((a,c)=>a+c.e-c.s,0);
+ $('total').textContent=`共 ${clips.length} 段，總長 ${fmt(tot)} 秒`;
+ $('export').disabled=!clips.length;
+ document.querySelectorAll('#clips button').forEach(b=>b.onclick=()=>{
+  const i=+b.dataset.i,a=b.dataset.a;
+  if(a==='del')clips.splice(i,1);
+  if(a==='up'&&i>0)[clips[i-1],clips[i]]=[clips[i],clips[i-1]];
+  if(a==='down'&&i<clips.length-1)[clips[i+1],clips[i]]=[clips[i],clips[i+1]];
+  if(a==='edit'){$('start').value=fmt(clips[i].s);$('end').value=fmt(clips[i].e);clips.splice(i,1);msg('已載入上面，改完撳「加入片段」');}
+  render();});
+}
+function pickMime(){
+ const list=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'];
+ return list.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
+}
+$('export').onclick=async()=>{
+ if(!window.MediaRecorder)return msg('呢個瀏覽器唔支援錄製匯出，請用最新iOS Safari');
+ $('export').disabled=true;$('result').innerHTML='';
+ const scale=Math.min(1,1920/v.videoWidth);
+ const cv=document.createElement('canvas');
+ cv.width=Math.round(v.videoWidth*scale/2)*2;cv.height=Math.round(v.videoHeight*scale/2)*2;
+ const ctx=cv.getContext('2d');
+ const stream=cv.captureStream(30);
+ // audio
+ let actx=window._actx;
+ try{if(!actx){actx=window._actx=new (window.AudioContext||window.webkitAudioContext)();
+  window._asrc=actx.createMediaElementSource(v);window._asrc.connect(actx.destination);}
+  await actx.resume();
+  const dest=actx.createMediaStreamDestination();
+  window._asrc.connect(dest);
+  dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
+ }catch(e){/* no audio */}
+ const mime=pickMime();
+ const rec=new MediaRecorder(stream,{mimeType:mime||undefined,videoBitsPerSecond:8000000,audioBitsPerSecond:128000});
+ const chunks=[];rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+ const total=clips.reduce((a,c)=>a+c.e-c.s,0);let done=0;
+ $('prog').style.display='block';
+ let raf;const draw=()=>{ctx.drawImage(v,0,0,cv.width,cv.height);raf=requestAnimationFrame(draw);};
+ rec.start(200);draw();
+ for(const c of clips){
+  await new Promise(res=>{const h=()=>{v.removeEventListener('seeked',h);res();};
+   v.addEventListener('seeked',h);v.currentTime=c.s;});
+  await v.play();
+  await new Promise(res=>{const iv=setInterval(()=>{
+   $('progBar').style.width=Math.min(100,(done+Math.max(0,v.currentTime-c.s))/total*100)+'%';
+   msg(`匯出中… ${fmt(done+Math.max(0,v.currentTime-c.s))} / ${fmt(total)} 秒`);
+   if(v.currentTime>=c.e||v.ended){clearInterval(iv);res();}},50);});
+  done+=c.e-c.s;
+ }
+ v.pause();cancelAnimationFrame(raf);
+ await new Promise(res=>{rec.onstop=res;rec.stop();});
+  const type=mime.split(';')[0]||'video/mp4';
+ const ext=type.includes('webm')?'webm':'mp4';
+ const blob=new Blob(chunks,{type});
+ const url=URL.createObjectURL(blob);
+ const name=srcName+'-剪接.'+ext;
+ $('progBar').style.width='100%';msg('匯出完成！');
+ $('result').innerHTML=`<a class="dl" href="${url}" download="${name}">⬇ 下載 ${name}（${(blob.size/1048576).toFixed(1)} MB）</a>
+ <video src="${url}" controls playsinline style="margin-top:10px"></video>`;
+ if(navigator.canShare){const f=new File([blob],name,{type});
+  if(navigator.canShare({files:[f]})){const b=document.createElement('button');
+   b.textContent='分享／儲存到相簿';b.style.cssText='width:100%;margin-top:10px;padding:14px';
+   b.onclick=()=>navigator.share({files:[f]});$('result').appendChild(b);}}
+ $('export').disabled=false;
+};
+</script>
+</body>
+</html>
