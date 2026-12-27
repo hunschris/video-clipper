@@ -50,15 +50,15 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div id="msg"></div>
 <button class="primary" id="export" disabled>匯出新影片</button>
 <div id="result"></div>
-<small>匯出係即時錄製：總長幾多秒就要等幾耐，期間唔好切去其他app、唔好鎖屏。輸出解像度同原片一樣（上限1920闊），格式跟瀏覽器支援（iPhone通常MP4）。</small>
+<small>匯出用WebCodecs逐幀快速編碼（快過實時，唔使等總長），輸出MP4（H.264+AAC），解像度跟原片。需要iOS 26或以上Safari；舊版會自動改用即時錄製（要等總長，唔好切app）。</small>
 </div>
 <script>
 const $=id=>document.getElementById(id),v=$('v');
-let clips=[],srcName='video';
+let clips=[],srcName='video',srcFile=null;
 const fmt=s=>s.toFixed(1);
 $('file').onchange=e=>{
  const f=e.target.files[0];if(!f)return;
- srcName=f.name.replace(/\.[^.]+$/,'');
+ srcName=f.name.replace(/\.[^.]+$/,'');srcFile=f;
  v.src=URL.createObjectURL(f);
  $('fileLabel').textContent='📁 '+f.name+'（撳度換片）';
  $('editor').style.display='block';clips=[];render();
@@ -103,8 +103,8 @@ function pickMime(){
  const list=['video/mp4;codecs=avc1,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm'];
  return list.find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m))||'';
 }
-$('export').onclick=async()=>{
- if(!window.MediaRecorder)return msg('呢個瀏覽器唔支援錄製匯出，請用最新iOS Safari');
+async function exportRecord(){
+ if(!window.MediaRecorder)return msg('呢個瀏覽器唔支援匯出，請用最新iOS Safari');
  $('export').disabled=true;$('result').innerHTML='';
  const scale=Math.min(1,1920/v.videoWidth);
  const cv=document.createElement('canvas');
@@ -151,6 +151,84 @@ $('export').onclick=async()=>{
   if(navigator.canShare({files:[f]})){const b=document.createElement('button');
    b.textContent='分享／儲存到相簿';b.style.cssText='width:100%;margin-top:10px;padding:14px';
    b.onclick=()=>navigator.share({files:[f]});$('result').appendChild(b);}}
+ $('export').disabled=false;
+};
+// ---- Fast export: WebCodecs via mediabunny (frame-by-frame, faster than realtime) ----
+function showResult(blob,ext){
+ const url=URL.createObjectURL(blob),name=srcName+'-剪接.'+ext;
+ $('progBar').style.width='100%';
+ $('result').innerHTML=`<a class="dl" href="${url}" download="${name}">⬇ 下載 ${name}（${(blob.size/1048576).toFixed(1)} MB）</a>
+ <video src="${url}" controls playsinline style="margin-top:10px"></video>`;
+ if(navigator.canShare){const f=new File([blob],name,{type:blob.type});
+  if(navigator.canShare({files:[f]})){const b=document.createElement('button');
+   b.textContent='分享／儲存到相簿';b.style.cssText='width:100%;margin-top:10px;padding:14px';
+   b.onclick=()=>navigator.share({files:[f]});$('result').appendChild(b);}}
+}
+async function exportFast(){
+ if(!window.VideoEncoder||!window.VideoDecoder||!window.AudioEncoder||!window.AudioDecoder)
+  throw new Error('no-webcodecs');
+ const mb=await import('./mediabunny.min.mjs');
+ if(!await mb.getFirstEncodableVideoCodec(['avc']))throw new Error('no-avc-encoder');
+ const input=new mb.Input({source:new mb.BlobSource(srcFile),formats:mb.ALL_FORMATS});
+ const vTrack=await input.getPrimaryVideoTrack();
+ if(!vTrack||!await vTrack.canDecode())throw new Error('cannot-decode');
+ const aTrack=await input.getPrimaryAudioTrack();
+ const hasAudio=!!aTrack&&await aTrack.canDecode()&&!!await mb.getFirstEncodableAudioCodec(['aac']);
+ const target=new mb.BufferTarget();
+ const output=new mb.Output({format:new mb.Mp4OutputFormat(),target});
+ const vSource=new mb.VideoSampleSource({codec:'avc',bitrate:8000000,keyFrameInterval:2});
+ output.addVideoTrack(vSource);
+ let aSource=null;
+ if(hasAudio){aSource=new mb.AudioSampleSource({codec:'aac',bitrate:128000});output.addAudioTrack(aSource);}
+ await output.start();
+ const total=clips.reduce((a,c)=>a+c.e-c.s,0);let offset=0;
+ const vSink=new mb.VideoSampleSink(vTrack);
+ const aSink=hasAudio?new mb.AudioSampleSink(aTrack):null;
+ for(const c of clips){
+  for await(const sample of vSink.samples(c.s,c.e)){
+   const rel=Math.max(0,sample.timestamp-c.s);
+   sample.setTimestamp(offset+rel);
+   await vSource.add(sample);
+   sample.close();
+   const pct=Math.min(99,Math.round((offset+rel)/total*100));
+   $('progBar').style.width=pct+'%';msg(`快速匯出中… ${pct}%`);
+  }
+  if(aSink){
+   for await(const sample of aSink.samples(c.s,c.e)){
+    let smp=sample;
+    const sr=sample.sampleRate;
+    const startF=Math.max(0,Math.round((c.s-sample.timestamp)*sr));
+    const endF=Math.min(sample.numberOfFrames,Math.round((c.e-sample.timestamp)*sr));
+    if(endF<=startF){sample.close();continue;}
+    if(startF>0||endF<sample.numberOfFrames){smp=sample.trim(startF,endF);sample.close();}
+    smp.setTimestamp(offset+Math.max(0,smp.timestamp-c.s));
+    await aSource.add(smp);
+    smp.close();
+   }
+  }
+  offset+=c.e-c.s;
+ }
+ await output.finalize();
+ if(!target.buffer||!target.buffer.byteLength)throw new Error('empty-output');
+ return {blob:new Blob([target.buffer],{type:'video/mp4'}),audioDropped:!!aTrack&&!hasAudio};
+}
+$('export').onclick=async()=>{
+ $('export').disabled=true;$('result').innerHTML='';
+ $('prog').style.display='block';$('progBar').style.width='0%';
+ const t0=performance.now();
+ try{
+  msg('快速匯出中… 0%');
+  const {blob,audioDropped}=await exportFast();
+  const secs=((performance.now()-t0)/1000).toFixed(1);
+  msg(`匯出完成！用咗 ${secs} 秒`+(audioDropped?'（注意：呢個瀏覽器冇AAC編碼器，輸出冇聲）':''));
+  showResult(blob,'mp4');
+ }catch(e){
+  console.warn('fast export failed, fallback to recording',e);
+  msg('呢個瀏覽器唔支援快速匯出（要iOS 26+），改用即時錄製，要等總長…');
+  $('export').disabled=false;
+  await exportRecord();
+  return;
+ }
  $('export').disabled=false;
 };
 </script>
