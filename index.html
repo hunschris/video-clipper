@@ -15,6 +15,8 @@ button:active{background:#3a3a40}button.primary{background:#0a84ff;border-color:
 button:disabled{opacity:.4}
 .row{display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap}
 input[type=number]{width:92px;background:#1c1c1f;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font-size:16px}
+select{background:#1c1c1f;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font-size:15px;flex:1}
+#srcInfo{color:#999;font-size:13px}
 input[type=range]{flex:1;accent-color:#0a84ff;height:32px}
 label{font-size:14px;color:#bbb}
 .clip{display:flex;align-items:center;gap:8px;background:#1c1c1f;border-radius:10px;padding:10px 12px;margin:8px 0}
@@ -46,11 +48,19 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div class="row"><button id="previewClip">▶︎ 預覽呢段</button><button id="addClip" style="flex:1">＋ 加入片段</button></div>
 <div id="clips"></div>
 <div class="row"><b id="total">共 0 段，總長 0.0 秒</b></div>
+<div class="row"><span id="srcInfo"></span></div>
+<div class="row"><label>匯出質素</label>
+<select id="quality">
+<option value="source" selected>跟原片碼率（接近無損）</option>
+<option value="16000000">高質 16 Mbps</option>
+<option value="8000000">標準 8 Mbps</option>
+<option value="4000000">細檔 4 Mbps</option>
+</select></div>
 <div id="prog"><div id="progBar"></div></div>
 <div id="msg"></div>
 <button class="primary" id="export" disabled>匯出新影片</button>
 <div id="result"></div>
-<small>匯出用WebCodecs逐幀快速編碼（快過實時，唔使等總長），輸出MP4（H.264+AAC），解像度跟原片。需要iOS 26或以上Safari；舊版會自動改用即時錄製（要等總長，唔好切app）。</small>
+<small>匯出用WebCodecs逐幀快速編碼（快過實時，唔使等總長），輸出MP4（H.264+AAC），解像度同幀率跟原片；質素預設跟原片碼率×1.2（接近無損）。需要iOS 26或以上Safari；舊版會自動改用即時錄製（要等總長，唔好切app）。</small>
 </div>
 <script>
 const $=id=>document.getElementById(id),v=$('v');
@@ -62,8 +72,23 @@ $('file').onchange=e=>{
  v.src=URL.createObjectURL(f);
  $('fileLabel').textContent='📁 '+f.name+'（撳度換片）';
  $('editor').style.display='block';clips=[];render();
- v.onloadedmetadata=()=>{$('end').value=fmt(Math.min(10,v.duration));updTime()};
+ v.onloadedmetadata=()=>{$('end').value=fmt(Math.min(10,v.duration));updTime();updSrcInfo();};
 };
+function srcBitrate(){ // bps, estimated from file size / duration (video+audio)
+ return (srcFile&&v.duration)?srcFile.size*8/v.duration:0;
+}
+function exportBitrate(){
+ const q=$('quality').value;
+ if(q!=='source')return +q;
+ const src=srcBitrate();
+ if(!src)return 8000000;
+ return Math.round(Math.min(60000000,Math.max(500000,src*1.2)));
+}
+function updSrcInfo(){
+ if(!v.videoWidth)return;
+ const mbps=srcBitrate()/1e6;
+ $('srcInfo').textContent=`原片：${v.videoWidth}×${v.videoHeight}，碼率約 ${mbps.toFixed(1)} Mbps（估算，含音訊）`;
+}
 function updTime(){$('time').textContent=fmt(v.currentTime)+' / '+fmt(v.duration||0)+' 秒';
  if(v.duration)$('scrub').value=v.currentTime/v.duration*1000;}
 v.ontimeupdate=updTime;
@@ -121,7 +146,7 @@ async function exportRecord(){
   dest.stream.getAudioTracks().forEach(t=>stream.addTrack(t));
  }catch(e){/* no audio */}
  const mime=pickMime();
- const rec=new MediaRecorder(stream,{mimeType:mime||undefined,videoBitsPerSecond:8000000,audioBitsPerSecond:128000});
+ const rec=new MediaRecorder(stream,{mimeType:mime||undefined,videoBitsPerSecond:exportBitrate(),audioBitsPerSecond:128000});
  const chunks=[];rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
  const total=clips.reduce((a,c)=>a+c.e-c.s,0);let done=0;
  $('prog').style.display='block';
@@ -176,7 +201,7 @@ async function exportFast(){
  const hasAudio=!!aTrack&&await aTrack.canDecode()&&!!await mb.getFirstEncodableAudioCodec(['aac']);
  const target=new mb.BufferTarget();
  const output=new mb.Output({format:new mb.Mp4OutputFormat(),target});
- const vSource=new mb.VideoSampleSource({codec:'avc',bitrate:8000000,keyFrameInterval:2});
+ const vSource=new mb.VideoSampleSource({codec:'avc',bitrate:exportBitrate(),keyFrameInterval:2});
  output.addVideoTrack(vSource);
  let aSource=null;
  if(hasAudio){aSource=new mb.AudioSampleSource({codec:'aac',bitrate:128000});output.addAudioTrack(aSource);}
