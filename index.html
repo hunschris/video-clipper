@@ -57,11 +57,11 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div class="sub">匯入一條片，set幾個時間段，一次過拼接匯出。本機處理，唔上傳。</div>
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
-<video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"></video>
+<video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub；右鍵撳實：2倍速播放，放開恢復"></video>
 <div id="kfWrap" style="display:none"><div id="kfStripWrap"><div id="kfStrip"><div id="kfPlayhead"></div></div></div><div id="kfStatus"></div></div>
 <div class="row"><button id="seekBack5" class="seekBtn" title="撳一下退5秒，撳實連續快退">⏪ 5秒</button><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><button id="seekFwd5" class="seekBtn" title="撳一下進5秒，撳實連續快進">⏩ 5秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
-<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束，3＝加入片段</small></div>
+<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub；右鍵撳實影片2倍速播放，放開恢復<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束，3＝加入片段</small></div>
 <div class="row">
 <label>開始</label><input type="number" id="start" step="0.1" min="0" value="0">
 <button id="setStart">用目前位置</button>
@@ -651,6 +651,28 @@ for(const [el,mode] of [[v,'video'],[$('timeline'),'timeline']]){
 window.addEventListener('blur',()=>{
  if(middleDrag){middleDrag=null;document.body.classList.remove('middleScrubbing');}
 });
+// 右鍵撳實預覽影片：2倍速播放（本身暫停就撳實期間播放），放開恢復原本速度同播放/暫停狀態
+let rightHold=null; // {pointerId,prevRate,wasPaused}
+function endRightHold(){
+ if(!rightHold)return;
+ const h=rightHold;rightHold=null;
+ v.playbackRate=h.prevRate;
+ if(h.wasPaused)v.pause();
+}
+v.addEventListener('contextmenu',e=>e.preventDefault()); // 只抑制預覽影片上嘅右鍵選單
+v.addEventListener('pointerdown',e=>{
+ if(e.button!==2||!dur()||rightHold)return;
+ e.preventDefault();
+ try{v.setPointerCapture(e.pointerId);}catch(_){}
+ rightHold={pointerId:e.pointerId,prevRate:v.playbackRate,wasPaused:v.paused};
+ v.playbackRate=2;
+ if(v.paused)v.play().catch(()=>{});
+});
+for(const ev of ['pointerup','pointercancel'])v.addEventListener(ev,e=>{
+ if(rightHold&&e.pointerId===rightHold.pointerId&&e.button===2){e.preventDefault();endRightHold();}
+});
+v.addEventListener('auxclick',e=>{if(e.button===2)e.preventDefault();});
+window.addEventListener('blur',endRightHold);
 $('setStart').onclick=()=>{$('start').value=fmt(effectiveTime());drawSegments();};
 $('setEnd').onclick=()=>{$('end').value=fmt(effectiveTime());drawSegments();};
 $('start').oninput=$('end').oninput=drawSegments;
