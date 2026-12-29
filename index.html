@@ -47,10 +47,10 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div class="sub">匯入一條片，set幾個時間段，一次過拼接匯出。本機處理，唔上傳。</div>
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
-<video id="v" playsinline controls title="滑鼠滾輪：上退／下進1秒（Shift 10秒）；中鍵撳實左右拖：scrub"></video>
+<video id="v" playsinline controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"></video>
 <div class="row"><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><span id="time">0.0 / 0.0 秒</span></div>
-<div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進1秒（Shift 10秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
-<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格1秒（Shift 10秒）；中鍵撳實左右拖 scrub</small></div>
+<div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
+<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub</small></div>
 <div class="row">
 <label>開始</label><input type="number" id="start" step="0.1" min="0" value="0">
 <button id="setStart">用目前位置</button>
@@ -237,7 +237,7 @@ document.addEventListener('keyup',e=>{
 });
 window.addEventListener('blur',()=>stopHold());
 // 滑鼠控制（只喺影片／時間軸生效，唔阻頁面其他位置捲動）：
-// 滾輪上退、下進，每格1秒，Shift每格10秒；中鍵撳實左右拖 scrub
+// 滾輪上退、下進，每格0.25秒，Shift每格2.5秒；中鍵撳實左右拖 scrub
 function seekTo(t){
  requestSeek(t,true); // 中鍵拖動中：近似 seek 求反應，放開時 flushSeek 精確定位
 }
@@ -255,15 +255,15 @@ function onWheelSeek(e){
  const delta=(Math.abs(e.deltaY)>=Math.abs(e.deltaX)?e.deltaY:e.deltaX)*unit;
  if(Math.abs(delta)>=80){ // 實體滾輪一格：正好一步，唔好將餘數累積到之後多跳
   wheelAcc=0;
-  seekBy(Math.sign(delta)*(e.shiftKey?10:1));
+  seekBy(Math.sign(delta)*(e.shiftKey?2.5:0.25));
   return;
  }
  wheelAcc+=delta;
- // 觸控板細delta：每累積約100px跳一步，避免連續事件跳太快
+ // 觸控板細delta：每累積約100px跳一步（0.25秒，Shift 2.5秒），避免連續事件跳太快
  const steps=Math.trunc(wheelAcc/100);
  if(steps){
   wheelAcc-=steps*100;
-  seekBy(steps*(e.shiftKey?10:1));
+  seekBy(steps*(e.shiftKey?2.5:0.25));
  }
 }
 let middleDrag=null; // {pointerId,mode:'video'|'timeline',startX,startTime,wasPlaying,rect}
