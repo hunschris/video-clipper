@@ -17,6 +17,7 @@ button:disabled{opacity:.4}
 input[type=number]{width:92px;background:#1c1c1f;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font-size:16px}
 select{background:#1c1c1f;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;font-size:15px;flex:1}
 #srcInfo{color:#999;font-size:13px}
+#proxyStatus{color:#999;font-size:13px;flex:1}
 .timeline{position:relative;flex:1;height:32px;display:flex;align-items:center}
 .timelineTrack{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);height:8px;background:#333;border-radius:4px;pointer-events:none}
 .seg{position:absolute;top:0;bottom:0;background:#30d158;opacity:.8;border-radius:2px;transition:opacity .15s,background .15s}
@@ -50,7 +51,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"></video>
 <div class="row"><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
-<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub</small></div>
+<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束</small></div>
 <div class="row">
 <label>開始</label><input type="number" id="start" step="0.1" min="0" value="0">
 <button id="setStart">用目前位置</button>
@@ -63,6 +64,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div id="clips"></div>
 <div class="row"><b id="total" style="flex:1">共 0 段，總長 0.0 秒</b><button id="clearAll" style="color:#ff453a;border-color:#ff453a">🗑 全部清除</button></div>
 <div class="row"><span id="srcInfo"></span></div>
+<div class="row" id="proxyRow" style="display:none"><span id="proxyStatus"></span><button id="proxyToggle" style="display:none"></button></div>
 <div class="row"><label>匯出質素</label>
 <select id="quality">
 <option value="source" selected>跟原片碼率（接近無損）</option>
@@ -74,24 +76,29 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div id="msg"></div>
 <button class="primary" id="export" disabled>匯出新影片</button>
 <div id="result"></div>
-<small>匯出用WebCodecs逐幀快速編碼（快過實時，唔使等總長），輸出MP4（H.264+AAC），解像度同幀率跟原片；質素預設跟原片碼率×1.2（接近無損）。需要iOS 26或以上Safari；舊版會自動改用即時錄製（要等總長，唔好切app）。</small>
+<small>匯出用WebCodecs逐幀快速編碼（快過實時，唔使等總長），輸出MP4（H.264+AAC），解像度同幀率跟原片（720p proxy只作預覽，唔影響匯出）；質素預設跟原片碼率×1.2（接近無損）。需要iOS 26或以上Safari；舊版會自動改用即時錄製（要等總長，唔好切app）。</small>
 </div>
 <script>
 const $=id=>document.getElementById(id),v=$('v');
 let clips=[],srcName='video',srcFile=null,activeClip=-1,srcUrl=null;
-function segStyle(s,e){const d=v.duration||1;
+// 原片資料（切換proxy預覽後v.videoWidth/duration會變，呢度先係準）
+let srcWidth=0,srcHeight=0,srcDuration=0;
+const dur=()=>srcDuration||v.duration||0;
+// 720p proxy預覽狀態
+let proxyUrl=null,proxyState='none',proxyEnabled=true,proxyGen=0,proxyConversion=null,usingProxy=false,proxyPct=-1;
+function segStyle(s,e){const d=dur()||1;
  return `left:calc(11px + (100% - 22px) * ${(s/d).toFixed(5)});width:calc((100% - 22px) * ${Math.max(0,(e-s)/d).toFixed(5)})`;}
 function drawSegments(){
- if(!v.duration){$('segments').innerHTML='';return;}
+ if(!dur()){$('segments').innerHTML='';return;}
  let h=clips.map((c,i)=>`<div class="seg${i===activeClip?' hl':''}" style="${segStyle(c.s,c.e)}"></div>`).join('');
  const s=parseFloat($('start').value),e=parseFloat($('end').value);
- if(e>s)h+=`<div class="seg pending" style="${segStyle(s,Math.min(e,v.duration))}"></div>`;
+ if(e>s)h+=`<div class="seg pending" style="${segStyle(s,Math.min(e,dur()))}"></div>`;
  $('segments').innerHTML=h;
 }
 const fmt=s=>s.toFixed(1);
 const fileChosen=e=>{
  const f=e.target.files[0];if(!f)return;
- cancelSeek();
+ cancelSeek();resetProxy();proxyEnabled=true;srcWidth=0;srcHeight=0;srcDuration=0;
  srcName=f.name.replace(/\.[^.]+$/,'');srcFile=f;
  if(srcUrl)URL.revokeObjectURL(srcUrl);
  srcUrl=URL.createObjectURL(f);
@@ -101,14 +108,17 @@ const fileChosen=e=>{
  const loadFail=()=>{if(metaOk)return;
   $('fileName').textContent='📁 揀影片';
   msg('載入唔到：呢個瀏覽器可能唔支援原片編碼（例如HEVC/MKV/AVI）。請改用H.264 MP4，或者用Windows版剪片程式（會自動轉預覽）。');};
- v.onloadedmetadata=()=>{metaOk=true;msg('');$('fileName').textContent='📁 '+f.name+'（撳度換片）';$('end').value=fmt(Math.min(10,v.duration));updTime();updSrcInfo();drawSegments();};
+ v.onloadedmetadata=()=>{if(metaOk)return;metaOk=true;msg('');$('fileName').textContent='📁 '+f.name+'（撳度換片）';
+  srcWidth=v.videoWidth;srcHeight=v.videoHeight;srcDuration=v.duration;
+  $('end').value=fmt(Math.min(10,srcDuration));updTime();updSrcInfo();drawSegments();
+  maybeStartProxy(proxyGen);};
  v.onerror=loadFail;
  v.src=srcUrl;
  setTimeout(()=>{if(!metaOk&&!v.duration)loadFail();},10000);
 };
 $('file').onchange=fileChosen;
 function srcBitrate(){ // bps, estimated from file size / duration (video+audio)
- return (srcFile&&v.duration)?srcFile.size*8/v.duration:0;
+ return (srcFile&&dur())?srcFile.size*8/dur():0;
 }
 function exportBitrate(){
  const q=$('quality').value;
@@ -118,9 +128,140 @@ function exportBitrate(){
  return Math.round(Math.min(60000000,Math.max(500000,src*1.2)));
 }
 function updSrcInfo(){
- if(!v.videoWidth)return;
+ if(!srcWidth)return;
  const mbps=srcBitrate()/1e6;
- $('srcInfo').textContent=`原片：${v.videoWidth}×${v.videoHeight}，碼率約 ${mbps.toFixed(1)} Mbps（估算，含音訊）`;
+ $('srcInfo').textContent=`原片：${srcWidth}×${srcHeight}，碼率約 ${mbps.toFixed(1)} Mbps（估算，含音訊）`;
+}
+// ---- 720p proxy預覽：原片高過720p（或高碼率）時，背景生成720p H.264 proxy
+// 作預覽播放/seek，生成期間原片照用，完成後無縫切換（保持位置同播放狀態）。
+// 匯出永遠用原片（srcFile），proxy唔影響質素同起終點時間。
+function updateProxyUi(){
+ const row=$('proxyRow'),st=$('proxyStatus'),btn=$('proxyToggle');
+ if(!srcFile){row.style.display='none';return;}
+ row.style.display='flex';
+ let text='',label='';
+ if(proxyState==='generating'){
+  text=`預覽：原片（720p proxy生成中… ${Math.max(0,proxyPct)}%）`;
+  label='取消proxy';
+ }else if(proxyState==='ready'){
+  text=usingProxy?'預覽：720p proxy（匯出用原片）':'預覽：原片（720p proxy已生成）';
+  label=usingProxy?'用原片預覽':'用720p proxy預覽';
+ }else if(proxyState==='failed'){
+  text='預覽：原片（proxy生成唔到，已退回原片預覽）';
+ }else if(proxyState==='unsupported'){
+  text='預覽：原片（呢個瀏覽器唔支援proxy生成，要iOS 26+ Safari或新版Chrome/Edge）';
+ }else if(proxyState==='toolong'){
+  text='預覽：原片（條片太長，為免爆記憶體唔生成proxy）';
+ }else if(proxyState==='off'){
+  text='預覽：原片（proxy已關閉）';
+  label='生成720p proxy';
+ }else{ // none：原片本身唔使proxy
+  text=`預覽：原片 ${srcWidth}×${srcHeight}（唔使proxy）`;
+ }
+ st.textContent=text;
+ btn.style.display=label?'':'none';
+ btn.textContent=label;
+}
+function resetProxy(){
+ proxyGen++; // 令進行中嘅生成結果作廢
+ if(proxyConversion){const c=proxyConversion;proxyConversion=null;c.cancel().catch(()=>{});}
+ if(proxyUrl){URL.revokeObjectURL(proxyUrl);proxyUrl=null;}
+ usingProxy=false;proxyState='none';proxyPct=-1;
+ updateProxyUi();
+}
+function switchPreview(toProxy){
+ // 切換預覽來源，保持目前位置（用目標時間）、播放/暫停、速度同音量
+ return new Promise(resolve=>{
+  const url=toProxy?proxyUrl:srcUrl;
+  if(!url||usingProxy===toProxy){resolve();return;}
+  const t=effectiveTime(),wasPlaying=!v.paused&&!v.ended;
+  const rate=v.playbackRate,vol=v.volume,muted=v.muted;
+  cancelSeek();previewEnd=null;
+  usingProxy=toProxy;
+  const onMeta=()=>{
+   v.removeEventListener('loadedmetadata',onMeta);
+   v.playbackRate=rate;v.volume=vol;v.muted=muted;
+   const target=Math.min(t,Math.max(0,(v.duration||t)-0.05));
+   if(Math.abs(v.currentTime-target)>0.01)v.currentTime=target;
+   if(wasPlaying)v.play().catch(()=>{});
+   updTime();drawSegments();updateProxyUi();resolve();
+  };
+  v.addEventListener('loadedmetadata',onMeta);
+  v.src=url;
+  updateProxyUi();
+  setTimeout(resolve,5000); // metadata遲遲唔嚟都唔好卡住匯出流程
+ });
+}
+$('proxyToggle').onclick=async()=>{
+ if(proxyState==='generating'){ // 取消生成，用返原片
+  proxyEnabled=false;resetProxy();proxyState='off';updateProxyUi();return;
+ }
+ if(proxyState==='off'){proxyEnabled=true;maybeStartProxy(proxyGen);return;}
+ if(proxyState==='ready'){
+  proxyEnabled=!usingProxy;
+  await switchPreview(proxyEnabled);
+ }
+};
+async function maybeStartProxy(gen){
+ if(gen!==proxyGen||!srcFile||!srcWidth)return;
+ const need=srcHeight>720||srcWidth>1280||srcBitrate()>12000000;
+ if(!need){proxyState='none';updateProxyUi();return;}
+ if(!proxyEnabled){proxyState='off';updateProxyUi();return;}
+ // 記憶體上限：proxy成條放喺RAM，太長唔生成；碼率按長度調低，封頂約250MB
+ if(dur()>3600){proxyState='toolong';updateProxyUi();return;}
+ if(!window.VideoEncoder||!window.VideoDecoder){proxyState='unsupported';updateProxyUi();return;}
+ proxyState='generating';proxyPct=0;updateProxyUi();
+ try{
+  const mb=await import('./mediabunny.min.mjs');
+  if(gen!==proxyGen)return;
+  if(!await mb.getFirstEncodableVideoCodec(['avc']))throw new Error('no-avc-encoder');
+  const input=new mb.Input({source:new mb.BlobSource(srcFile),formats:mb.ALL_FORMATS});
+  const vTrack=await input.getPrimaryVideoTrack();
+  if(!vTrack||!await vTrack.canDecode())throw new Error('cannot-decode');
+  const aTrack=await input.getPrimaryAudioTrack();
+  const hasAudio=!!aTrack&&await aTrack.canDecode();
+  // 有聲但冇AAC編碼器就退回原片，唔好俾條冇聲proxy用戶
+  if(hasAudio&&!await mb.getFirstEncodableAudioCodec(['aac']))throw new Error('no-aac-encoder');
+  if(gen!==proxyGen)return;
+  // 縮到720p框內（闊≤1280、高≤720），保持比例，偶數尺寸
+  const scale=Math.min(1280/srcWidth,720/srcHeight,1);
+  const pw=Math.max(2,Math.round(srcWidth*scale/2)*2);
+  const ph=Math.max(2,Math.round(srcHeight*scale/2)*2);
+  const maxBytes=250*1048576;
+  let vBitrate=Math.min(2500000,Math.max(600000,Math.floor(maxBytes*8/Math.max(1,dur()))-128000));
+  if(srcBitrate()>0)vBitrate=Math.min(vBitrate,Math.max(800000,Math.floor(srcBitrate()*0.6)));
+  const target=new mb.BufferTarget();
+  const output=new mb.Output({format:new mb.Mp4OutputFormat(),target});
+  const conversion=await mb.Conversion.init({
+   input,output,tracks:'primary',copy:false,
+   video:{codec:'avc',width:pw,height:ph,fit:'fill',bitrate:vBitrate,
+    keyFrameInterval:1,forceTranscode:true},
+   audio:hasAudio?{codec:'aac',bitrate:128000,forceTranscode:true}:{discard:true},
+  });
+  if(gen!==proxyGen){conversion.cancel().catch(()=>{});return;}
+  if(!conversion.isValid)throw new Error('conversion-invalid');
+  proxyConversion=conversion;
+  conversion.onProgress=p=>{
+   if(gen!==proxyGen)return;
+   const pct=Math.min(99,Math.round(p*100));
+   if(pct!==proxyPct){proxyPct=pct;updateProxyUi();}
+  };
+  await conversion.execute();
+  if(gen!==proxyGen)return;
+  proxyConversion=null;
+  if(!target.buffer||!target.buffer.byteLength)throw new Error('empty-proxy');
+  const blob=new Blob([target.buffer],{type:'video/mp4'});
+  if(proxyUrl)URL.revokeObjectURL(proxyUrl);
+  proxyUrl=URL.createObjectURL(blob);
+  proxyState='ready';proxyPct=100;
+  if(proxyEnabled)await switchPreview(true);else updateProxyUi();
+ }catch(e){
+  if(gen!==proxyGen)return; // 已取消/換片，唔好覆蓋新狀態
+  proxyConversion=null;
+  console.warn('proxy generation failed, fallback to original preview',e);
+  proxyState=(e&&/no-avc-encoder|no-aac-encoder|cannot-decode|Unsupported configuration/.test(e.message))?'unsupported':'failed';
+  updateProxyUi();
+ }
 }
 // ---- Seek 管理：合併快速連續 seek，只保留最新目標，等 seeked 先發下一個，
 // 避免解碼器排隊塞住、畫面跟唔上。
@@ -128,9 +269,9 @@ let seekTarget=null,seekInFlight=false,seekApprox=false,seekApproxTried=false,se
 const effectiveTime=()=>seekTarget!==null?seekTarget:v.currentTime;
 let lastTimeText='';
 function updTime(){const t=effectiveTime();
- const txt=fmt(t)+' / '+fmt(v.duration||0)+' 秒';
+ const txt=fmt(t)+' / '+fmt(dur())+' 秒';
  if(txt!==lastTimeText){lastTimeText=txt;$('time').textContent=txt;}
- if(v.duration)$('scrub').value=t/v.duration*1000;}
+ if(dur())$('scrub').value=t/dur()*1000;}
 // 播放時用 rAF 更新時間軸，唔靠 timeupdate（約每秒4次，滑桿會一格格跳）
 let playRaf=0;
 function playUiLoop(){
@@ -141,7 +282,7 @@ v.addEventListener('play',()=>{if(!playRaf)playRaf=requestAnimationFrame(playUiL
 v.ontimeupdate=updTime;
 function issueSeek(){
  seekRaf=0;
- if(seekTarget===null||seekInFlight||!v.duration)return;
+ if(seekTarget===null||seekInFlight||!dur())return;
  const t=seekTarget;
  if(Math.abs(t-v.currentTime)<0.01){settleSeek();return;}
  seekInFlight=true;seekApproxTried=seekApprox;
@@ -167,9 +308,9 @@ function settleSeek(){
  updTime();
 }
 function requestSeek(t,approx){
- if(!v.duration)return;
+ if(!dur())return;
  previewEnd=null;
- seekTarget=Math.min(v.duration,Math.max(0,t));
+ seekTarget=Math.min(dur(),Math.max(0,t));
  seekApprox=!!approx;seekApproxTried=false;
  updTime(); // 時間標籤／時間軸即時跟目標，唔等解碼
  if(!seekRaf)seekRaf=requestAnimationFrame(issueSeek); // 同一幀內多次請求合併成一次
@@ -192,16 +333,16 @@ v.addEventListener('seeked',()=>{
 });
 let scrubWasPlaying=false;
 $('scrub').oninput=e=>{
- if(!v.duration)return;
+ if(!dur())return;
  if(!v.paused){scrubWasPlaying=true;v.pause();} // 拖動時暫停，解碼器唔使同時應付播放同 seek
- requestSeek(e.target.value/1000*v.duration,true);
+ requestSeek(e.target.value/1000*dur(),true);
 };
 $('scrub').onchange=()=>{flushSeek();if(scrubWasPlaying){scrubWasPlaying=false;v.play();}};
 $('play').onclick=()=>{v.paused?v.play():v.pause();};
 v.onplay=()=>$('play').textContent='⏸ 暫停';v.onpause=()=>$('play').textContent='▶︎ 播放';
 // 左右掣／鍵盤箭咀：撳一下跳1秒，撳實連續快進／快退（越撳越快），放開即停
 function seekBy(sec){
- if(!v.duration)return;
+ if(!dur())return;
  // 以最新目標（而非未解碼完嘅 currentTime）做基準，快速連撳／滾輪先唔會漏步。
  // 連續步進（滾輪0.25秒／撳實快進）先用近似 seek 求跟手，停手約0.28秒後
  // 自動精確 seek 到最終目標，唔使每格都由關鍵幀完整解碼一次。
@@ -215,7 +356,7 @@ function stopHold(source){
  clearInterval(hold.timer);hold=null;
 }
 function startHold(dir,source){
- if(!v.duration)return;
+ if(!dur())return;
  stopHold();
  seekBy(dir*1); // 單撳＝1秒
  const t0=performance.now();let last=t0;
@@ -249,10 +390,29 @@ function bindSeekButton(id,dir){
 bindSeekButton('seekBack',-1);
 bindSeekButton('seekFwd',1);
 document.addEventListener('keydown',e=>{
- if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
  const t=e.target;
+ const inField=t&&(t.tagName==='INPUT'||t.tagName==='SELECT'||t.tagName==='TEXTAREA'||t.isContentEditable);
+ // 空白鍵：播放/暫停。焦點喺輸入框/下拉/按鈕時唔觸發（避免打字同撳掣衝突）
+ if(e.code==='Space'||e.key===' '){
+  if(inField||(t&&t.tagName==='BUTTON'))return;
+  if($('editor').style.display==='none'||!dur())return;
+  e.preventDefault(); // 防止頁面捲動
+  if(e.repeat)return;
+  v.paused?v.play():v.pause();
+  return;
+ }
+ // 1/2：用目前位置（目標時間）設片段開始/結束，同「用目前位置」掣一致
+ if((e.key==='1'||e.key==='2')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+  if(inField)return;
+  if($('editor').style.display==='none'||!dur())return;
+  e.preventDefault();
+  if(e.repeat)return;
+  if(e.key==='1')$('setStart').click();else $('setEnd').click();
+  return;
+ }
+ if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
  if(t&&((t.tagName==='INPUT'&&t.type!=='range')||t.tagName==='SELECT'||t.tagName==='TEXTAREA'||t.isContentEditable))return;
- if($('editor').style.display==='none'||!v.duration)return;
+ if($('editor').style.display==='none'||!dur())return;
  e.preventDefault();
  if(e.repeat)return; // 連跳由timer負責，唔靠鍵盤repeat
  startHold(e.key==='ArrowLeft'?-1:1,'key:'+e.key);
@@ -268,7 +428,7 @@ function seekTo(t){
 }
 let wheelAcc=0,wheelLast=0;
 function onWheelSeek(e){
- if(!v.duration)return; // 未有片就唔攔截，頁面照常捲動
+ if(!dur())return; // 未有片就唔攔截，頁面照常捲動
  e.preventDefault();
  stopHold();
  const now=performance.now();
@@ -295,10 +455,10 @@ let middleDrag=null; // {pointerId,mode:'video'|'timeline',startX,startTime,wasP
 function timelineTimeAt(clientX,rect){
  // 同色段定位一致：左右各留11px（scrub掣半徑）
  const ratio=(clientX-rect.left-11)/Math.max(1,rect.width-22);
- return Math.min(1,Math.max(0,ratio))*v.duration;
+ return Math.min(1,Math.max(0,ratio))*dur();
 }
 function startMiddleDrag(e,mode){
- if(e.button!==1||!v.duration)return;
+ if(e.button!==1||!dur())return;
  e.preventDefault(); // 阻止中鍵自動捲動（autoscroll）
  stopHold();
  const el=e.currentTarget;
@@ -352,7 +512,7 @@ function msg(t){$('msg').textContent=t;}
 $('addClip').onclick=()=>{
  const s=parseFloat($('start').value),e=parseFloat($('end').value);
  if(isNaN(s)||isNaN(e)||e<=s)return msg('時間唔啱：結束要大過開始');
- if(e>v.duration+0.05)return msg('結束時間超過影片長度 '+fmt(v.duration)+' 秒');
+ if(e>dur()+0.05)return msg('結束時間超過影片長度 '+fmt(dur())+' 秒');
  clips.push({s,e});msg('');render();
 };
 function render(){
@@ -382,8 +542,8 @@ function render(){
 }
 $('clearAll').onclick=()=>{
  if(!confirm('確定全部清除？所有片段同已匯入影片都會移除，回到初始狀態。'))return;
- stopHold();cancelSeek();
- clips=[];activeClip=-1;previewEnd=null;srcFile=null;srcName='video';
+ stopHold();cancelSeek();resetProxy();
+ clips=[];activeClip=-1;previewEnd=null;srcFile=null;srcName='video';srcWidth=0;srcHeight=0;srcDuration=0;
  v.pause();v.removeAttribute('src');v.load();
  if(srcUrl){URL.revokeObjectURL(srcUrl);srcUrl=null;}
  $('file').value='';
@@ -404,9 +564,9 @@ function pickMime(){
 async function exportRecord(){
  if(!window.MediaRecorder)return msg('呢個瀏覽器唔支援匯出，請用最新iOS Safari');
  $('export').disabled=true;$('result').innerHTML='';
- const scale=Math.min(1,1920/v.videoWidth);
+ const scale=Math.min(1,1920/(srcWidth||v.videoWidth));
  const cv=document.createElement('canvas');
- cv.width=Math.round(v.videoWidth*scale/2)*2;cv.height=Math.round(v.videoHeight*scale/2)*2;
+ cv.width=Math.round((srcWidth||v.videoWidth)*scale/2)*2;cv.height=Math.round((srcHeight||v.videoHeight)*scale/2)*2;
  const ctx=cv.getContext('2d');
  const stream=cv.captureStream(30);
  // audio
@@ -474,13 +634,13 @@ async function exportFast(){
  const hasAudio=!!aTrack&&await aTrack.canDecode()&&!!await mb.getFirstEncodableAudioCodec(['aac']);
  const target=new mb.BufferTarget();
  const output=new mb.Output({format:new mb.Mp4OutputFormat(),target});
- const vSource=new mb.VideoSampleSource({codec:'avc',bitrate:exportBitrate(),keyFrameInterval:2,hardwareAcceleration:'prefer-hardware'});
+ const vSource=new mb.VideoSampleSource({codec:'avc',bitrate:exportBitrate(),keyFrameInterval:2});
  output.addVideoTrack(vSource);
  let aSource=null;
  if(hasAudio){aSource=new mb.AudioSampleSource({codec:'aac',bitrate:128000});output.addAudioTrack(aSource);}
  await output.start();
  const total=clips.reduce((a,c)=>a+c.e-c.s,0);let offset=0;
- const vSink=new mb.VideoSampleSink(vTrack,{hardwareAcceleration:'prefer-hardware'});
+ const vSink=new mb.VideoSampleSink(vTrack);
  const aSink=hasAudio?new mb.AudioSampleSink(aTrack):null;
  let lastPct=-1;
  for(const c of clips){
@@ -528,23 +688,27 @@ async function exportFast(){
 }
 $('export').onclick=async()=>{
  cancelSeek();
- $('export').disabled=true;$('result').innerHTML='';
+ $('export').disabled=true;$('proxyToggle').disabled=true;$('result').innerHTML='';
  $('prog').style.display='block';$('progBar').style.width='0%';
  const t0=performance.now();
+ // proxy生成同匯出唔好同時搶WebCodecs/記憶體：先取消，匯出完再生成
+ const restartProxy=proxyState==='generating';
+ if(restartProxy){resetProxy();proxyState='off';updateProxyUi();}
  try{
   msg('快速匯出中… 0%');
-  const {blob,audioDropped}=await exportFast();
+  const {blob,audioDropped}=await exportFast(); // 用srcFile原片，唔受proxy影響
   const secs=((performance.now()-t0)/1000).toFixed(1);
   msg(`匯出完成！用咗 ${secs} 秒`+(audioDropped?'（注意：呢個瀏覽器冇AAC編碼器，輸出冇聲）':''));
   showResult(blob,'mp4');
  }catch(e){
   console.warn('fast export failed, fallback to recording',e);
   msg('呢個瀏覽器唔支援快速匯出（要iOS 26+），改用即時錄製，要等總長…');
+  if(usingProxy)await switchPreview(false); // 即時錄製錄緊預覽畫面，必須切返原片先錄
   $('export').disabled=false;
   await exportRecord();
-  return;
  }
- $('export').disabled=false;
+ $('export').disabled=false;$('proxyToggle').disabled=false;
+ if(restartProxy&&srcFile&&proxyEnabled)maybeStartProxy(proxyGen);
 };
 </script>
 </body>
