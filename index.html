@@ -57,11 +57,11 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div class="sub">匯入一條片，set幾個時間段，一次過拼接匯出。本機處理，唔上傳。</div>
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
-<video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub；右鍵撳實：2倍速播放，放開恢復"></video>
+<video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub；上鍵2倍速播放，下鍵還原"></video>
 <div id="kfWrap" style="display:none"><div id="kfStripWrap"><div id="kfStrip"><div id="kfPlayhead"></div></div></div><div id="kfStatus"></div></div>
 <div class="row"><button id="seekBack5" class="seekBtn" title="撳一下退5秒，撳實連續快退">⏪ 5秒</button><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><button id="seekFwd5" class="seekBtn" title="撳一下進5秒，撳實連續快進">⏩ 5秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
-<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub；右鍵撳實影片2倍速播放，放開恢復<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束，3＝加入片段</small></div>
+<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束，3＝加入片段，上鍵＝2倍速播放，下鍵＝還原速度</small></div>
 <div class="row">
 <label>開始</label><input type="number" id="start" step="0.1" min="0" value="0">
 <button id="setStart">用目前位置</button>
@@ -560,6 +560,15 @@ document.addEventListener('keydown',e=>{
   if(e.key==='1')$('setStart').click();else if(e.key==='2')$('setEnd').click();else $('addClip').click();
   return;
  }
+ // 上鍵2倍速播放，下鍵還原（輸入框/下拉唔觸發，防頁面捲動）
+ if((e.key==='ArrowUp'||e.key==='ArrowDown')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+  if(inField)return;
+  if($('editor').style.display==='none'||!dur())return;
+  e.preventDefault();
+  if(e.repeat)return;
+  if(e.key==='ArrowUp')setSpeed2x();else restoreSpeed();
+  return;
+ }
  if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
  if(t&&((t.tagName==='INPUT'&&t.type!=='range')||t.tagName==='SELECT'||t.tagName==='TEXTAREA'||t.isContentEditable))return;
  if($('editor').style.display==='none'||!dur())return;
@@ -651,28 +660,20 @@ for(const [el,mode] of [[v,'video'],[$('timeline'),'timeline']]){
 window.addEventListener('blur',()=>{
  if(middleDrag){middleDrag=null;document.body.classList.remove('middleScrubbing');}
 });
-// 右鍵撳實預覽影片：2倍速播放（本身暫停就撳實期間播放），放開恢復原本速度同播放/暫停狀態
-let rightHold=null; // {pointerId,prevRate,wasPaused}
-function endRightHold(){
- if(!rightHold)return;
- const h=rightHold;rightHold=null;
+// 上鍵：2倍速播放（本身暫停都播放）；下鍵：還原原本速度同原本播放/暫停狀態（撳一下切換，唔係撳實）
+let speed2x=null; // {prevRate,wasPaused}
+function setSpeed2x(){
+ if(speed2x||!dur())return;
+ speed2x={prevRate:v.playbackRate,wasPaused:v.paused};
+ v.playbackRate=2;
+ if(v.paused)v.play().catch(()=>{});
+}
+function restoreSpeed(){
+ if(!speed2x)return;
+ const h=speed2x;speed2x=null;
  v.playbackRate=h.prevRate;
  if(h.wasPaused)v.pause();
 }
-v.addEventListener('contextmenu',e=>e.preventDefault()); // 只抑制預覽影片上嘅右鍵選單
-v.addEventListener('pointerdown',e=>{
- if(e.button!==2||!dur()||rightHold)return;
- e.preventDefault();
- try{v.setPointerCapture(e.pointerId);}catch(_){}
- rightHold={pointerId:e.pointerId,prevRate:v.playbackRate,wasPaused:v.paused};
- v.playbackRate=2;
- if(v.paused)v.play().catch(()=>{});
-});
-for(const ev of ['pointerup','pointercancel'])v.addEventListener(ev,e=>{
- if(rightHold&&e.pointerId===rightHold.pointerId&&e.button===2){e.preventDefault();endRightHold();}
-});
-v.addEventListener('auxclick',e=>{if(e.button===2)e.preventDefault();});
-window.addEventListener('blur',endRightHold);
 $('setStart').onclick=()=>{$('start').value=fmt(effectiveTime());drawSegments();};
 $('setEnd').onclick=()=>{$('end').value=fmt(effectiveTime());drawSegments();};
 $('start').oninput=$('end').oninput=drawSegments;
@@ -714,7 +715,7 @@ function render(){
 }
 $('clearAll').onclick=()=>{
  if(!confirm('確定全部清除？所有片段同已匯入影片都會移除，回到初始狀態。'))return;
- stopHold();cancelSeek();resetProxy();resetKeyframes();
+ stopHold();cancelSeek();resetProxy();resetKeyframes();speed2x=null;v.playbackRate=1;
  clips=[];activeClip=-1;previewEnd=null;srcFile=null;srcName='video';srcWidth=0;srcHeight=0;srcDuration=0;
  v.pause();v.removeAttribute('src');v.load();
  if(srcUrl){URL.revokeObjectURL(srcUrl);srcUrl=null;}
