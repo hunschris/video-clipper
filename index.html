@@ -47,7 +47,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <div class="sub">匯入一條片，set幾個時間段，一次過拼接匯出。本機處理，唔上傳。</div>
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
-<video id="v" playsinline controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"></video>
+<video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"></video>
 <div class="row"><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
 <div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub</small></div>
@@ -124,18 +124,27 @@ function updSrcInfo(){
 }
 // ---- Seek 管理：合併快速連續 seek，只保留最新目標，等 seeked 先發下一個，
 // 避免解碼器排隊塞住、畫面跟唔上。
-let seekTarget=null,seekInFlight=false,seekApprox=false,seekRaf=0,seekFallbackTimer=0;
+let seekTarget=null,seekInFlight=false,seekApprox=false,seekApproxTried=false,seekRaf=0,seekFallbackTimer=0,seekSettleTimer=0;
 const effectiveTime=()=>seekTarget!==null?seekTarget:v.currentTime;
+let lastTimeText='';
 function updTime(){const t=effectiveTime();
- $('time').textContent=fmt(t)+' / '+fmt(v.duration||0)+' 秒';
+ const txt=fmt(t)+' / '+fmt(v.duration||0)+' 秒';
+ if(txt!==lastTimeText){lastTimeText=txt;$('time').textContent=txt;}
  if(v.duration)$('scrub').value=t/v.duration*1000;}
+// 播放時用 rAF 更新時間軸，唔靠 timeupdate（約每秒4次，滑桿會一格格跳）
+let playRaf=0;
+function playUiLoop(){
+ if(v.paused||v.ended){playRaf=0;updTime();return;}
+ updTime();playRaf=requestAnimationFrame(playUiLoop);
+}
+v.addEventListener('play',()=>{if(!playRaf)playRaf=requestAnimationFrame(playUiLoop);});
 v.ontimeupdate=updTime;
 function issueSeek(){
  seekRaf=0;
  if(seekTarget===null||seekInFlight||!v.duration)return;
  const t=seekTarget;
  if(Math.abs(t-v.currentTime)<0.01){settleSeek();return;}
- seekInFlight=true;
+ seekInFlight=true;seekApproxTried=seekApprox;
  // 拖動中用 fastSeek（如支援）換取反應速度，放開時再精確 seek 到目標
  if(seekApprox&&v.fastSeek)v.fastSeek(t);else v.currentTime=t;
  clearTimeout(seekFallbackTimer);
@@ -145,28 +154,35 @@ function issueSeek(){
 }
 function afterSeeked(){
  if(seekTarget===null)return;
- if(Math.abs(seekTarget-v.currentTime)>0.05){issueSeek();return;} // 期間有更新目標，即刻追
+ if(Math.abs(seekTarget-v.currentTime)>0.05){
+  // 近似 seek 已試過但落點離目標遠（關鍵幀間隔長）：等停手後精確 seek，
+  // 唔好重複 fastSeek 去同一關鍵幀打轉
+  if(seekApprox&&seekApproxTried)return;
+  issueSeek();return; // 期間有更新目標，即刻追
+ }
  settleSeek();
 }
 function settleSeek(){
- seekTarget=null;seekApprox=false;
+ seekTarget=null;seekApprox=false;seekApproxTried=false;
  updTime();
 }
 function requestSeek(t,approx){
  if(!v.duration)return;
  previewEnd=null;
  seekTarget=Math.min(v.duration,Math.max(0,t));
- seekApprox=!!approx;
+ seekApprox=!!approx;seekApproxTried=false;
  updTime(); // 時間標籤／時間軸即時跟目標，唔等解碼
  if(!seekRaf)seekRaf=requestAnimationFrame(issueSeek); // 同一幀內多次請求合併成一次
 }
-function flushSeek(){ // 放開拖動：精確 seek 到最終目標
+function flushSeek(){ // 放開拖動／停手：精確 seek 到最終目標
+ clearTimeout(seekSettleTimer);seekSettleTimer=0;
  if(seekTarget===null)return;
  seekApprox=false;
  if(!seekInFlight)issueSeek();
 }
 function cancelSeek(){
- seekTarget=null;seekApprox=false;
+ clearTimeout(seekSettleTimer);seekSettleTimer=0;
+ seekTarget=null;seekApprox=false;seekApproxTried=false;
  if(seekRaf){cancelAnimationFrame(seekRaf);seekRaf=0;}
 }
 v.addEventListener('seeked',()=>{
@@ -174,15 +190,24 @@ v.addEventListener('seeked',()=>{
  seekInFlight=false;clearTimeout(seekFallbackTimer);
  afterSeeked();
 });
-$('scrub').oninput=e=>{if(v.duration)requestSeek(e.target.value/1000*v.duration,true);};
-$('scrub').onchange=()=>flushSeek();
+let scrubWasPlaying=false;
+$('scrub').oninput=e=>{
+ if(!v.duration)return;
+ if(!v.paused){scrubWasPlaying=true;v.pause();} // 拖動時暫停，解碼器唔使同時應付播放同 seek
+ requestSeek(e.target.value/1000*v.duration,true);
+};
+$('scrub').onchange=()=>{flushSeek();if(scrubWasPlaying){scrubWasPlaying=false;v.play();}};
 $('play').onclick=()=>{v.paused?v.play():v.pause();};
 v.onplay=()=>$('play').textContent='⏸ 暫停';v.onpause=()=>$('play').textContent='▶︎ 播放';
 // 左右掣／鍵盤箭咀：撳一下跳1秒，撳實連續快進／快退（越撳越快），放開即停
 function seekBy(sec){
  if(!v.duration)return;
- // 以最新目標（而非未解碼完嘅 currentTime）做基準，快速連撳／滾輪先唔會漏步
- requestSeek(effectiveTime()+sec);
+ // 以最新目標（而非未解碼完嘅 currentTime）做基準，快速連撳／滾輪先唔會漏步。
+ // 連續步進（滾輪0.25秒／撳實快進）先用近似 seek 求跟手，停手約0.28秒後
+ // 自動精確 seek 到最終目標，唔使每格都由關鍵幀完整解碼一次。
+ requestSeek(effectiveTime()+sec,true);
+ clearTimeout(seekSettleTimer);
+ seekSettleTimer=setTimeout(flushSeek,280);
 }
 let hold=null; // {dir,source,t0,last,timer}
 function stopHold(source){
