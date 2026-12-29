@@ -51,7 +51,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"></video>
 <div class="row"><button id="seekBack5" class="seekBtn" title="撳一下退5秒，撳實連續快退">⏪ 5秒</button><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><button id="seekFwd5" class="seekBtn" title="撳一下進5秒，撳實連續快進">⏩ 5秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
-<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束</small></div>
+<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束，3＝加入片段</small></div>
 <div class="row">
 <label>開始</label><input type="number" id="start" step="0.1" min="0" value="0">
 <button id="setStart">用目前位置</button>
@@ -403,13 +403,13 @@ document.addEventListener('keydown',e=>{
   v.paused?v.play():v.pause();
   return;
  }
- // 1/2：用目前位置（目標時間）設片段開始/結束，同「用目前位置」掣一致
- if((e.key==='1'||e.key==='2')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+ // 1/2：用目前位置（目標時間）設片段開始/結束；3：加入片段（同「加入片段」掣一致，驗證提示相同）
+ if((e.key==='1'||e.key==='2'||e.key==='3')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
   if(inField)return;
   if($('editor').style.display==='none'||!dur())return;
   e.preventDefault();
   if(e.repeat)return;
-  if(e.key==='1')$('setStart').click();else $('setEnd').click();
+  if(e.key==='1')$('setStart').click();else if(e.key==='2')$('setEnd').click();else $('addClip').click();
   return;
  }
  if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
