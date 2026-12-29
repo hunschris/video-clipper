@@ -29,7 +29,8 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 input[type=range]::-moz-range-track{height:8px;background:transparent}
 input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#0a84ff;border:2px solid #fff}
 .clip.active{outline:2px solid #ffd60a}
-.seekBtn{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;padding:10px 10px}
+.seekBtn{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;padding:10px 8px}
+#speedBadge{display:none;background:#0a84ff;color:#fff;font-weight:700;border-radius:8px;padding:4px 10px;font-size:14px;font-variant-numeric:tabular-nums}
 #kfWrap{margin-top:8px}
 #kfStripWrap{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin;padding-bottom:2px}
 #kfStrip{display:flex;gap:3px;position:relative;width:max-content}
@@ -71,11 +72,11 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
 <div class="stage"><div class="previewCol">
-<video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub；上鍵2倍速播放，下鍵還原"></video>
+<video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub；上鍵2倍速、再撳3倍/4倍（最多4倍），下鍵還原"></video>
 <div id="kfWrap" style="display:none"><div id="kfStripWrap"><div id="kfStrip"><div id="kfPlayhead"></div></div></div><div id="kfStatus"></div></div>
-<div class="row"><button id="seekBack5" class="seekBtn" title="撳一下退5秒，撳實連續快退">⏪ 5秒</button><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><button id="seekFwd5" class="seekBtn" title="撳一下進5秒，撳實連續快進">⏩ 5秒</button><span id="time">0.0 / 0.0 秒</span></div>
+<div class="row"><button id="seekBack10" class="seekBtn" title="撳一下退10秒，撳實連續快退">⏪ 10秒</button><button id="seekBack5" class="seekBtn" title="撳一下退5秒，撳實連續快退">⏪ 5秒</button><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><button id="seekFwd5" class="seekBtn" title="撳一下進5秒，撳實連續快進">⏩ 5秒</button><button id="seekFwd10" class="seekBtn" title="撳一下進10秒，撳實連續快進">⏩ 10秒</button><span id="speedBadge"></span><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
-<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束，3＝加入片段，上鍵＝2倍速播放，下鍵＝還原速度</small></div>
+<div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束，3＝加入片段，上鍵＝2倍速、再撳3倍/4倍（最多4倍），下鍵＝還原速度</small></div>
 </div><div class="sidePanel">
 <div class="row">
 <label>開始</label><input type="number" id="start" step="0.1" min="0" value="0">
@@ -381,7 +382,7 @@ $('scrub').oninput=e=>{
 $('scrub').onchange=()=>{flushSeek();if(scrubWasPlaying){scrubWasPlaying=false;v.play();}};
 $('play').onclick=()=>{v.paused?v.play():v.pause();};
 v.onplay=()=>$('play').textContent='⏸ 暫停';v.onpause=()=>$('play').textContent='▶︎ 播放';
-// 左右掣（1秒／5秒）／鍵盤箭咀：撳一下跳指定秒數，撳實連續快進／快退（越撳越快），放開即停
+// 左右掣（1秒／5秒／10秒）／鍵盤箭咀：撳一下跳指定秒數，撳實連續快進／快退（越撳越快），放開即停
 function seekBy(sec){
  if(!dur())return;
  // 以最新目標（而非未解碼完嘅 currentTime）做基準，快速連撳／滾輪先唔會漏步。
@@ -399,7 +400,7 @@ function stopHold(source){
 function startHold(dir,source,step){
  if(!dur())return;
  stopHold();
- seekBy(dir*(step||1)); // 單撳＝指定秒數（1秒掣／5秒掣／鍵盤箭咀1秒）
+ seekBy(dir*(step||1)); // 單撳＝指定秒數（1/5/10秒掣／鍵盤箭咀1秒）
  const t0=performance.now();let last=t0;
  const timer=setInterval(()=>{
   const now=performance.now(),held=(now-t0)/1000;
@@ -428,10 +429,12 @@ function bindSeekButton(id,dir,step){
   seekBy(dir*(step||1));
  });
 }
+bindSeekButton('seekBack10',-1,10);
 bindSeekButton('seekBack5',-1,5);
 bindSeekButton('seekBack',-1,1);
 bindSeekButton('seekFwd',1,1);
 bindSeekButton('seekFwd5',1,5);
+bindSeekButton('seekFwd10',1,10);
 // ---- 關鍵幀格橫軸：預覽下面固定一條 filmstrip，按時間均勻抽樣抽幀
 // （瀏覽器冇 codec keyframe 時間 API，格係抽樣幀，唔係編碼關鍵幀本身）。
 // 背景用隱藏 video 逐格 seek 抽幀，唔阻播放；每格128px闊，格數最少16、封頂40格，
@@ -577,13 +580,13 @@ document.addEventListener('keydown',e=>{
   if(e.key==='1')$('setStart').click();else if(e.key==='2')$('setEnd').click();else $('addClip').click();
   return;
  }
- // 上鍵2倍速播放，下鍵還原（輸入框/下拉唔觸發，防頁面捲動）
+ // 上鍵2倍速、再撳3倍/4倍（最多4倍），下鍵還原（輸入框/下拉唔觸發，防頁面捲動）
  if((e.key==='ArrowUp'||e.key==='ArrowDown')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
   if(inField)return;
   if($('editor').style.display==='none'||!dur())return;
   e.preventDefault();
   if(e.repeat)return;
-  if(e.key==='ArrowUp')setSpeed2x();else restoreSpeed();
+  if(e.key==='ArrowUp')stepSpeedUp();else restoreSpeed();
   return;
  }
  if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight')return;
@@ -677,18 +680,26 @@ for(const [el,mode] of [[v,'video'],[$('timeline'),'timeline']]){
 window.addEventListener('blur',()=>{
  if(middleDrag){middleDrag=null;document.body.classList.remove('middleScrubbing');}
 });
-// 上鍵：2倍速播放（本身暫停都播放）；下鍵：還原原本速度同原本播放/暫停狀態（撳一下切換，唔係撳實）
-let speed2x=null; // {prevRate,wasPaused}
-function setSpeed2x(){
- if(speed2x||!dur())return;
- speed2x={prevRate:v.playbackRate,wasPaused:v.paused};
- v.playbackRate=2;
+// 上鍵：倍速播放 2→3→4倍封頂（本身暫停都播放）；下鍵：還原原本速度同原本播放/暫停狀態
+let speedBoost=null; // {prevRate,wasPaused,rate}
+function updateSpeedBadge(){
+ const b=$('speedBadge');if(!b)return;
+ if(speedBoost){b.textContent=speedBoost.rate+'x';b.style.display='inline-block';}
+ else{b.textContent='';b.style.display='none';}
+}
+function stepSpeedUp(){
+ if(!dur())return;
+ if(!speedBoost)speedBoost={prevRate:v.playbackRate,wasPaused:v.paused,rate:2};
+ else speedBoost.rate=Math.min(4,speedBoost.rate+1);
+ v.playbackRate=speedBoost.rate;
+ updateSpeedBadge();
  if(v.paused)v.play().catch(()=>{});
 }
 function restoreSpeed(){
- if(!speed2x)return;
- const h=speed2x;speed2x=null;
+ if(!speedBoost)return;
+ const h=speedBoost;speedBoost=null;
  v.playbackRate=h.prevRate;
+ updateSpeedBadge();
  if(h.wasPaused)v.pause();
 }
 $('setStart').onclick=()=>{$('start').value=fmt(effectiveTime());drawSegments();};
@@ -732,7 +743,7 @@ function render(){
 }
 $('clearAll').onclick=()=>{
  if(!confirm('確定全部清除？所有片段同已匯入影片都會移除，回到初始狀態。'))return;
- stopHold();cancelSeek();resetProxy();resetKeyframes();speed2x=null;v.playbackRate=1;
+ stopHold();cancelSeek();resetProxy();resetKeyframes();speedBoost=null;updateSpeedBadge();v.playbackRate=1;
  clips=[];activeClip=-1;previewEnd=null;srcFile=null;srcName='video';srcWidth=0;srcHeight=0;srcDuration=0;
  v.pause();v.removeAttribute('src');v.load();
  if(srcUrl){URL.revokeObjectURL(srcUrl);srcUrl=null;}
