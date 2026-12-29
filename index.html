@@ -29,7 +29,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;heigh
 input[type=range]::-moz-range-track{height:8px;background:transparent}
 input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#0a84ff;border:2px solid #fff}
 .clip.active{outline:2px solid #ffd60a}
-.seekBtn{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.seekBtn{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;padding:10px 10px}
 video,.timeline{cursor:ew-resize}
 body.middleScrubbing,body.middleScrubbing *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
 label{font-size:14px;color:#bbb}
@@ -49,7 +49,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
 <video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"></video>
-<div class="row"><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><span id="time">0.0 / 0.0 秒</span></div>
+<div class="row"><button id="seekBack5" class="seekBtn" title="撳一下退5秒，撳實連續快退">⏪ 5秒</button><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><button id="seekFwd5" class="seekBtn" title="撳一下進5秒，撳實連續快進">⏩ 5秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
 <div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束</small></div>
 <div class="row">
@@ -340,7 +340,7 @@ $('scrub').oninput=e=>{
 $('scrub').onchange=()=>{flushSeek();if(scrubWasPlaying){scrubWasPlaying=false;v.play();}};
 $('play').onclick=()=>{v.paused?v.play():v.pause();};
 v.onplay=()=>$('play').textContent='⏸ 暫停';v.onpause=()=>$('play').textContent='▶︎ 播放';
-// 左右掣／鍵盤箭咀：撳一下跳1秒，撳實連續快進／快退（越撳越快），放開即停
+// 左右掣（1秒／5秒）／鍵盤箭咀：撳一下跳指定秒數，撳實連續快進／快退（越撳越快），放開即停
 function seekBy(sec){
  if(!dur())return;
  // 以最新目標（而非未解碼完嘅 currentTime）做基準，快速連撳／滾輪先唔會漏步。
@@ -355,10 +355,10 @@ function stopHold(source){
  if(!hold||(source&&hold.source!==source))return;
  clearInterval(hold.timer);hold=null;
 }
-function startHold(dir,source){
+function startHold(dir,source,step){
  if(!dur())return;
  stopHold();
- seekBy(dir*1); // 單撳＝1秒
+ seekBy(dir*(step||1)); // 單撳＝指定秒數（1秒掣／5秒掣／鍵盤箭咀1秒）
  const t0=performance.now();let last=t0;
  const timer=setInterval(()=>{
   const now=performance.now(),held=(now-t0)/1000;
@@ -369,14 +369,14 @@ function startHold(dir,source){
  },50);
  hold={dir,source,timer};
 }
-function bindSeekButton(id,dir){
+function bindSeekButton(id,dir,step){
  const b=$(id);let suppressClickUntil=0;
  b.addEventListener('pointerdown',e=>{
   if(e.pointerType==='mouse'&&e.button!==0)return;
   e.preventDefault();
   try{b.setPointerCapture(e.pointerId);}catch(_){}
   suppressClickUntil=Date.now()+1000;
-  startHold(dir,id);
+  startHold(dir,id,step);
  });
  const stop=()=>{suppressClickUntil=Date.now()+500;stopHold(id);};
  b.addEventListener('pointerup',stop);
@@ -384,11 +384,13 @@ function bindSeekButton(id,dir){
  b.addEventListener('contextmenu',e=>e.preventDefault());
  b.addEventListener('click',()=>{ // 鍵盤Enter／空白鍵啟動時冇pointerdown
   if(Date.now()<suppressClickUntil)return;
-  seekBy(dir*1);
+  seekBy(dir*(step||1));
  });
 }
-bindSeekButton('seekBack',-1);
-bindSeekButton('seekFwd',1);
+bindSeekButton('seekBack5',-1,5);
+bindSeekButton('seekBack',-1,1);
+bindSeekButton('seekFwd',1,1);
+bindSeekButton('seekFwd5',1,5);
 document.addEventListener('keydown',e=>{
  const t=e.target;
  const inField=t&&(t.tagName==='INPUT'||t.tagName==='SELECT'||t.tagName==='TEXTAREA'||t.isContentEditable);
