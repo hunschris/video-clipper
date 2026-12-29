@@ -403,7 +403,7 @@ bindSeekButton('seekFwd',1,1);
 bindSeekButton('seekFwd5',1,5);
 // ---- 關鍵幀格橫軸：預覽下面固定一條 filmstrip，按時間均勻抽樣抽幀
 // （瀏覽器冇 codec keyframe 時間 API，格係抽樣幀，唔係編碼關鍵幀本身）。
-// 背景用隱藏 video 逐格 seek 抽幀，唔阻播放；每格128px闊，格數保持最少8、封頂20格，
+// 背景用隱藏 video 逐格 seek 抽幀，唔阻播放；每格128px闊，格數最少16、封頂40格，
 // 一排放唔晒就橫軸自己橫向捲動，長片只係抽樣間隔拉長，唔會爆記憶體。撳格跳去該格時間。
 let kfGen=0,kfCellEls=[],kfActiveIdx=-1;
 const fmtClock=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
@@ -463,7 +463,7 @@ async function startKeyframes(){
  wrap.style.display='block';strip.style.display='flex';
  status.textContent='關鍵幀格生成中…';
  const width=wrap.clientWidth||360;
- const n=Math.max(8,Math.min(20,Math.round(width/64)));
+ const n=Math.max(16,Math.min(40,Math.round(width/64)*2));
  const d=dur();
  const cells=[];
  for(let i=0;i<n;i++){
