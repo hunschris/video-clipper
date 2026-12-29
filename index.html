@@ -99,10 +99,17 @@ const fileChosen=e=>{
  cancelSeekPreview();
  srcName=f.name.replace(/\.[^.]+$/,'');srcFile=f;
  if(srcUrl)URL.revokeObjectURL(srcUrl);
- srcUrl=URL.createObjectURL(f);v.src=srcUrl;
- $('fileName').textContent='📁 '+f.name+'（撳度換片）';
+ srcUrl=URL.createObjectURL(f);
+ $('fileName').textContent='📁 載入中… '+f.name;
  $('editor').style.display='block';clips=[];activeClip=-1;render();
- v.onloadedmetadata=()=>{$('end').value=fmt(Math.min(10,v.duration));updTime();updSrcInfo();drawSegments();};
+ let metaOk=false;
+ const loadFail=()=>{if(metaOk)return;
+  $('fileName').textContent='📁 揀影片';
+  msg('載入唔到：呢個瀏覽器可能唔支援原片編碼（例如HEVC/MKV/AVI）。請改用H.264 MP4，或者用Windows版剪片程式（會自動轉預覽）。');};
+ v.onloadedmetadata=()=>{metaOk=true;msg('');$('fileName').textContent='📁 '+f.name+'（撳度換片）';$('end').value=fmt(Math.min(10,v.duration));updTime();updSrcInfo();drawSegments();};
+ v.onerror=loadFail;
+ v.src=srcUrl;
+ setTimeout(()=>{if(!metaOk&&!v.duration)loadFail();},10000);
 };
 $('file').onchange=fileChosen;
 function srcBitrate(){ // bps, estimated from file size / duration (video+audio)
