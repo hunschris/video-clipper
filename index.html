@@ -31,11 +31,11 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;bac
 .clip.active{outline:2px solid #ffd60a}
 .seekBtn{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;padding:10px 10px}
 #kfWrap{margin-top:8px}
-#kfStripWrap{position:relative}
-#kfStrip{display:flex;gap:2px}
-.kfCell{flex:1;min-width:0;position:relative;background:#222;border-radius:4px;overflow:hidden;cursor:pointer;outline:2px solid transparent;outline-offset:-2px}
-.kfCell canvas{display:block;width:100%;height:46px}
-.kfCell .kfT{position:absolute;left:0;right:0;bottom:0;font-size:9px;line-height:1.4;text-align:center;color:#fff;background:rgba(0,0,0,.55);pointer-events:none;font-variant-numeric:tabular-nums}
+#kfStripWrap{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:thin;padding-bottom:2px}
+#kfStrip{display:flex;gap:3px;position:relative;width:max-content}
+.kfCell{flex:0 0 128px;width:128px;position:relative;background:#222;border-radius:6px;overflow:hidden;cursor:pointer;outline:2px solid transparent;outline-offset:-2px}
+.kfCell canvas{display:block;width:128px;height:72px}
+.kfCell .kfT{position:absolute;left:0;right:0;bottom:0;font-size:11px;line-height:1.5;text-align:center;color:#fff;background:rgba(0,0,0,.55);pointer-events:none;font-variant-numeric:tabular-nums}
 .kfCell.active{outline-color:#0a84ff}
 #kfPlayhead{position:absolute;top:0;bottom:0;width:2px;background:#0a84ff;pointer-events:none;left:0}
 #kfStatus{color:#888;font-size:11px;margin-top:3px;min-height:14px}
@@ -58,7 +58,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
 <video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"></video>
-<div id="kfWrap" style="display:none"><div id="kfStripWrap"><div id="kfStrip"></div><div id="kfPlayhead"></div></div><div id="kfStatus"></div></div>
+<div id="kfWrap" style="display:none"><div id="kfStripWrap"><div id="kfStrip"><div id="kfPlayhead"></div></div></div><div id="kfStatus"></div></div>
 <div class="row"><button id="seekBack5" class="seekBtn" title="撳一下退5秒，撳實連續快退">⏪ 5秒</button><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><button id="seekFwd5" class="seekBtn" title="撳一下進5秒，撳實連續快進">⏩ 5秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
 <div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束，3＝加入片段</small></div>
@@ -403,14 +403,16 @@ bindSeekButton('seekFwd',1,1);
 bindSeekButton('seekFwd5',1,5);
 // ---- 關鍵幀格橫軸：預覽下面固定一條 filmstrip，按時間均勻抽樣抽幀
 // （瀏覽器冇 codec keyframe 時間 API，格係抽樣幀，唔係編碼關鍵幀本身）。
-// 背景用隱藏 video 逐格 seek 抽幀，唔阻播放；格數按闊度自適應、封頂20格，
-// 長片只係抽樣間隔拉長，唔會爆記憶體。撳格跳去該格時間。
+// 背景用隱藏 video 逐格 seek 抽幀，唔阻播放；每格128px闊，格數保持最少8、封頂20格，
+// 一排放唔晒就橫軸自己橫向捲動，長片只係抽樣間隔拉長，唔會爆記憶體。撳格跳去該格時間。
 let kfGen=0,kfCellEls=[],kfActiveIdx=-1;
 const fmtClock=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
 function resetKeyframes(){
  kfGen++;kfCellEls=[];kfActiveIdx=-1;
  const w=$('kfWrap');if(!w)return;
- w.style.display='none';$('kfStrip').innerHTML='';$('kfStatus').textContent='';
+ w.style.display='none';
+ $('kfStrip').querySelectorAll('.kfCell').forEach(c=>c.remove());
+ $('kfStripWrap').scrollLeft=0;$('kfStatus').textContent='';
 }
 function updateKfPlayhead(t){
  if(!kfCellEls.length||!dur())return;
@@ -420,9 +422,32 @@ function updateKfPlayhead(t){
  if(idx!==kfActiveIdx){
   if(kfCellEls[kfActiveIdx])kfCellEls[kfActiveIdx].classList.remove('active');
   kfActiveIdx=idx;
-  if(kfCellEls[idx])kfCellEls[idx].classList.add('active');
+  const cell=kfCellEls[idx];
+  if(cell){
+   cell.classList.add('active');
+   // 播放中自動捲到目前格附近；暫停時唔郁，唔同用戶手動捲軸打架
+   if(!v.paused){
+    const wrap=$('kfStripWrap');
+    const left=cell.offsetLeft,right=left+cell.offsetWidth;
+    if(left<wrap.scrollLeft||right>wrap.scrollLeft+wrap.clientWidth){
+     wrap.scrollTo({left:Math.max(0,left-(wrap.clientWidth-cell.offsetWidth)/2),behavior:'smooth'});
+    }
+   }
+  }
  }
 }
+// 橫軸拖動捲動唔好誤觸撳格 seek：拖超過8px就抑制之後嗰下 click
+let kfDragStartX=null,kfSuppressClickUntil=0;
+document.addEventListener('DOMContentLoaded',()=>{
+ const sw=$('kfStripWrap');if(!sw)return;
+ sw.addEventListener('pointerdown',e=>{kfDragStartX=e.clientX;});
+ sw.addEventListener('pointermove',e=>{
+  if(kfDragStartX!==null&&Math.abs(e.clientX-kfDragStartX)>8)kfSuppressClickUntil=Date.now()+350;
+ });
+ const end=()=>{kfDragStartX=null;};
+ sw.addEventListener('pointerup',end);
+ sw.addEventListener('pointercancel',end);
+});
 function kfSeek(t){
  stopHold();
  requestSeek(t,true);
@@ -433,7 +458,8 @@ async function startKeyframes(){
  const gen=++kfGen;
  if(!dur()||!srcUrl)return;
  const wrap=$('kfWrap'),strip=$('kfStrip'),status=$('kfStatus');
- strip.innerHTML='';kfCellEls=[];kfActiveIdx=-1;
+ strip.querySelectorAll('.kfCell').forEach(c=>c.remove());
+ kfCellEls=[];kfActiveIdx=-1;$('kfStripWrap').scrollLeft=0;
  wrap.style.display='block';strip.style.display='flex';
  status.textContent='關鍵幀格生成中…';
  const width=wrap.clientWidth||360;
@@ -444,10 +470,10 @@ async function startKeyframes(){
   const t=Math.min(d-0.05,(i+0.5)*d/n);
   const cell=document.createElement('div');
   cell.className='kfCell';cell.title='跳去 '+fmt(t)+' 秒';
-  const cv=document.createElement('canvas');cv.width=160;cv.height=90;
+  const cv=document.createElement('canvas');cv.width=256;cv.height=144;
   const lab=document.createElement('div');lab.className='kfT';lab.textContent=fmtClock(t);
   cell.appendChild(cv);cell.appendChild(lab);
-  cell.addEventListener('click',()=>kfSeek(t));
+  cell.addEventListener('click',()=>{if(Date.now()<kfSuppressClickUntil)return;kfSeek(t);});
   strip.appendChild(cell);cells.push({t,cv,cell});
  }
  kfCellEls=cells.map(c=>c.cell);
@@ -474,10 +500,10 @@ async function startKeyframes(){
    if(gen!==kfGen){cleanup();return;}
    const ctx=c.cv.getContext('2d');
    if(ctx&&hv.videoWidth){
-    // cover 裁切填滿 160x90，唔拉伸
-    const scale=Math.max(160/hv.videoWidth,90/hv.videoHeight);
+    // cover 裁切填滿 256x144，唔拉伸
+    const scale=Math.max(256/hv.videoWidth,144/hv.videoHeight);
     const w=hv.videoWidth*scale,h=hv.videoHeight*scale;
-    ctx.drawImage(hv,(160-w)/2,(90-h)/2,w,h);
+    ctx.drawImage(hv,(256-w)/2,(144-h)/2,w,h);
    }
    done++;
    status.textContent='關鍵幀格生成中… '+done+'/'+n+'（撳格可跳去該時間）';
