@@ -245,7 +245,7 @@ async function maybeStartProxy(gen){
   const conversion=await mb.Conversion.init({
    input,output,tracks:'primary',copy:false,
    video:{codec:'avc',width:pw,height:ph,fit:'fill',bitrate:vBitrate,
-    keyFrameInterval:1,forceTranscode:true},
+    keyFrameInterval:0.5,forceTranscode:true}, // 關鍵幀密啲（0.5秒）：滾輪seek解碼距離短，lag少啲；proxy只作預覽
    audio:hasAudio?{codec:'aac',bitrate:128000,forceTranscode:true}:{discard:true},
   });
   if(gen!==proxyGen){conversion.cancel().catch(()=>{});return;}
@@ -276,6 +276,8 @@ async function maybeStartProxy(gen){
 // ---- Seek 管理：合併快速連續 seek，只保留最新目標，等 seeked 先發下一個，
 // 避免解碼器排隊塞住、畫面跟唔上。
 let seekTarget=null,seekInFlight=false,seekApprox=false,seekApproxTried=false,seekRaf=0,seekFallbackTimer=0,seekSettleTimer=0;
+let lastUserSeekAt=0,lastApproxIssueAt=0,seekThrottleTimer=0,updRaf=0;
+function scheduleUpdTime(){if(!updRaf)updRaf=requestAnimationFrame(()=>{updRaf=0;updTime();});}
 const effectiveTime=()=>seekTarget!==null?seekTarget:v.currentTime;
 let lastTimeText='';
 function updTime(){const t=effectiveTime();
@@ -295,6 +297,15 @@ function issueSeek(){
  if(seekTarget===null||seekInFlight||!dur())return;
  const t=seekTarget;
  if(Math.abs(t-v.currentTime)<0.01){settleSeek();return;}
+ // 連續滾輪時近似seek最多約每50ms發一次，目標照累積，解碼器唔使逐格重複解碼同一關鍵幀區
+ if(seekApprox){
+  const wait=50-(performance.now()-lastApproxIssueAt);
+  if(wait>0){
+   if(!seekThrottleTimer)seekThrottleTimer=setTimeout(()=>{seekThrottleTimer=0;issueSeek();},wait);
+   return;
+  }
+  lastApproxIssueAt=performance.now();
+ }
  seekInFlight=true;seekApproxTried=seekApprox;
  // 拖動中用 fastSeek（如支援）換取反應速度，放開時再精確 seek 到目標
  if(seekApprox&&v.fastSeek)v.fastSeek(t);else v.currentTime=t;
@@ -322,17 +333,20 @@ function requestSeek(t,approx){
  previewEnd=null;
  seekTarget=Math.min(dur(),Math.max(0,t));
  seekApprox=!!approx;seekApproxTried=false;
- updTime(); // 時間標籤／時間軸即時跟目標，唔等解碼
+ lastUserSeekAt=Date.now(); // 背景抽幀見到用戶操作會暫停，唔同滾輪seek搶解碼
+ scheduleUpdTime(); // 時間標籤／時間軸合併到下一幀更新，連續滾輪唔逐次改DOM
  if(!seekRaf)seekRaf=requestAnimationFrame(issueSeek); // 同一幀內多次請求合併成一次
 }
 function flushSeek(){ // 放開拖動／停手：精確 seek 到最終目標
  clearTimeout(seekSettleTimer);seekSettleTimer=0;
+ clearTimeout(seekThrottleTimer);seekThrottleTimer=0;
  if(seekTarget===null)return;
  seekApprox=false;
  if(!seekInFlight)issueSeek();
 }
 function cancelSeek(){
  clearTimeout(seekSettleTimer);seekSettleTimer=0;
+ clearTimeout(seekThrottleTimer);seekThrottleTimer=0;
  seekTarget=null;seekApprox=false;seekApproxTried=false;
  if(seekRaf){cancelAnimationFrame(seekRaf);seekRaf=0;}
 }
@@ -493,6 +507,11 @@ async function startKeyframes(){
   let done=0;
   for(const c of cells){
    if(gen!==kfGen){cleanup();return;}
+   // 用戶滾輪/scrub緊就暫停抽幀，解碼器優先俾預覽seek，停手0.5秒先繼續
+   while(Date.now()-lastUserSeekAt<500){
+    await new Promise(r=>setTimeout(r,150));
+    if(gen!==kfGen){cleanup();return;}
+   }
    if(Math.abs(hv.currentTime-c.t)>0.01){
     hv.currentTime=c.t;
     await waitEvent('seeked',3000);
@@ -776,7 +795,8 @@ async function exportFast(){
  let lastPct=-1;
  for(const c of clips){
   const clipOffset=offset;
-  // 影像：解碼唔等編碼完成先解下一幀，維持最多6幀pipeline（VideoFrame直接傳，冇canvas拷貝）
+  // 影像：解碼唔等編碼完成先解下一幀，維持最多10幀pipeline（VideoFrame直接傳，冇canvas拷貝），
+  // 佇列深啲令硬件編碼器唔使等解碼餵幀；記憶體仍有上限（10幀）
   const doVideo=async()=>{
    const pending=[];
    for await(const sample of vSink.samples(c.s,c.e)){
@@ -785,7 +805,7 @@ async function exportFast(){
     const pr=vSource.add(sample).then(()=>sample.close());
     pr.catch(()=>{}); // 避免其餘pending未處理rejection，錯誤仍由下面await拋出
     pending.push(pr);
-    if(pending.length>=6)await pending.shift();
+    if(pending.length>=10)await pending.shift();
     const pct=Math.min(99,Math.round((clipOffset+rel)/total*100));
     if(pct!==lastPct){lastPct=pct;$('progBar').style.width=pct+'%';msg(`快速匯出中… ${pct}%`);}
    }
@@ -806,7 +826,7 @@ async function exportFast(){
     const pr=aSource.add(smp).then(()=>smp.close());
     pr.catch(()=>{});
     pending.push(pr);
-    if(pending.length>=8)await pending.shift();
+    if(pending.length>=16)await pending.shift();
    }
    await Promise.all(pending);
   };
