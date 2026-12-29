@@ -30,6 +30,15 @@ input[type=range]::-moz-range-track{height:8px;background:transparent}
 input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:#0a84ff;border:2px solid #fff}
 .clip.active{outline:2px solid #ffd60a}
 .seekBtn{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;padding:10px 10px}
+#kfWrap{margin-top:8px}
+#kfStripWrap{position:relative}
+#kfStrip{display:flex;gap:2px}
+.kfCell{flex:1;min-width:0;position:relative;background:#222;border-radius:4px;overflow:hidden;cursor:pointer;outline:2px solid transparent;outline-offset:-2px}
+.kfCell canvas{display:block;width:100%;height:46px}
+.kfCell .kfT{position:absolute;left:0;right:0;bottom:0;font-size:9px;line-height:1.4;text-align:center;color:#fff;background:rgba(0,0,0,.55);pointer-events:none;font-variant-numeric:tabular-nums}
+.kfCell.active{outline-color:#0a84ff}
+#kfPlayhead{position:absolute;top:0;bottom:0;width:2px;background:#0a84ff;pointer-events:none;left:0}
+#kfStatus{color:#888;font-size:11px;margin-top:3px;min-height:14px}
 video,.timeline{cursor:ew-resize}
 body.middleScrubbing,body.middleScrubbing *{cursor:grabbing!important;user-select:none!important;-webkit-user-select:none!important}
 label{font-size:14px;color:#bbb}
@@ -49,6 +58,7 @@ small{color:#888;line-height:1.6;display:block;margin-top:14px}
 <label class="file" id="fileLabel"><span id="fileName">📁 揀影片</span><input type="file" id="file" accept="video/*" hidden></label>
 <div id="editor" style="display:none">
 <video id="v" playsinline preload="auto" disableRemotePlayback controls title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"></video>
+<div id="kfWrap" style="display:none"><div id="kfStripWrap"><div id="kfStrip"></div><div id="kfPlayhead"></div></div><div id="kfStatus"></div></div>
 <div class="row"><button id="seekBack5" class="seekBtn" title="撳一下退5秒，撳實連續快退">⏪ 5秒</button><button id="seekBack" class="seekBtn" title="撳一下退1秒，撳實連續快退">⏪ 1秒</button><button id="play">▶︎ 播放</button><button id="seekFwd" class="seekBtn" title="撳一下進1秒，撳實連續快進">⏩ 1秒</button><button id="seekFwd5" class="seekBtn" title="撳一下進5秒，撳實連續快進">⏩ 5秒</button><span id="time">0.0 / 0.0 秒</span></div>
 <div class="row"><div class="timeline" id="timeline" title="滑鼠滾輪：上退／下進0.25秒（Shift 2.5秒）；中鍵撳實左右拖：scrub"><div class="timelineTrack" id="segments"></div><input type="range" id="scrub" min="0" max="1000" value="0"></div></div>
 <div class="row" style="margin-top:-4px"><small style="margin:0"><span style="color:#30d158">■</span> 已加入片段　<span style="color:#0a84ff">■</span> 目前選擇　<span style="color:#ffd60a">■</span> 撳緊嘅片段<br>滑鼠（影片／時間軸）：滾輪上退、下進，每格0.25秒（Shift 2.5秒）；中鍵撳實左右拖 scrub<br>鍵盤：空白鍵播放／暫停，1＝用目前位置設開始，2＝用目前位置設結束，3＝加入片段</small></div>
@@ -98,7 +108,7 @@ function drawSegments(){
 const fmt=s=>s.toFixed(1);
 const fileChosen=e=>{
  const f=e.target.files[0];if(!f)return;
- cancelSeek();resetProxy();proxyEnabled=true;srcWidth=0;srcHeight=0;srcDuration=0;
+ cancelSeek();resetProxy();resetKeyframes();proxyEnabled=true;srcWidth=0;srcHeight=0;srcDuration=0;
  srcName=f.name.replace(/\.[^.]+$/,'');srcFile=f;
  if(srcUrl)URL.revokeObjectURL(srcUrl);
  srcUrl=URL.createObjectURL(f);
@@ -111,7 +121,7 @@ const fileChosen=e=>{
  v.onloadedmetadata=()=>{if(metaOk)return;metaOk=true;msg('');$('fileName').textContent='📁 '+f.name+'（撳度換片）';
   srcWidth=v.videoWidth;srcHeight=v.videoHeight;srcDuration=v.duration;
   $('end').value=fmt(Math.min(10,srcDuration));updTime();updSrcInfo();drawSegments();
-  maybeStartProxy(proxyGen);};
+  maybeStartProxy(proxyGen);startKeyframes();};
  v.onerror=loadFail;
  v.src=srcUrl;
  setTimeout(()=>{if(!metaOk&&!v.duration)loadFail();},10000);
@@ -271,7 +281,7 @@ let lastTimeText='';
 function updTime(){const t=effectiveTime();
  const txt=fmt(t)+' / '+fmt(dur())+' 秒';
  if(txt!==lastTimeText){lastTimeText=txt;$('time').textContent=txt;}
- if(dur())$('scrub').value=t/dur()*1000;}
+ if(dur()){$('scrub').value=t/dur()*1000;updateKfPlayhead(t);}}
 // 播放時用 rAF 更新時間軸，唔靠 timeupdate（約每秒4次，滑桿會一格格跳）
 let playRaf=0;
 function playUiLoop(){
@@ -391,6 +401,99 @@ bindSeekButton('seekBack5',-1,5);
 bindSeekButton('seekBack',-1,1);
 bindSeekButton('seekFwd',1,1);
 bindSeekButton('seekFwd5',1,5);
+// ---- 關鍵幀格橫軸：預覽下面固定一條 filmstrip，按時間均勻抽樣抽幀
+// （瀏覽器冇 codec keyframe 時間 API，格係抽樣幀，唔係編碼關鍵幀本身）。
+// 背景用隱藏 video 逐格 seek 抽幀，唔阻播放；格數按闊度自適應、封頂20格，
+// 長片只係抽樣間隔拉長，唔會爆記憶體。撳格跳去該格時間。
+let kfGen=0,kfCellEls=[],kfActiveIdx=-1;
+const fmtClock=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+function resetKeyframes(){
+ kfGen++;kfCellEls=[];kfActiveIdx=-1;
+ const w=$('kfWrap');if(!w)return;
+ w.style.display='none';$('kfStrip').innerHTML='';$('kfStatus').textContent='';
+}
+function updateKfPlayhead(t){
+ if(!kfCellEls.length||!dur())return;
+ const pct=Math.min(100,Math.max(0,t/dur()*100));
+ $('kfPlayhead').style.left='calc('+pct+'% - 1px)';
+ const idx=Math.min(kfCellEls.length-1,Math.floor(t/dur()*kfCellEls.length));
+ if(idx!==kfActiveIdx){
+  if(kfCellEls[kfActiveIdx])kfCellEls[kfActiveIdx].classList.remove('active');
+  kfActiveIdx=idx;
+  if(kfCellEls[idx])kfCellEls[idx].classList.add('active');
+ }
+}
+function kfSeek(t){
+ stopHold();
+ requestSeek(t,true);
+ clearTimeout(seekSettleTimer);
+ seekSettleTimer=setTimeout(flushSeek,280);
+}
+async function startKeyframes(){
+ const gen=++kfGen;
+ if(!dur()||!srcUrl)return;
+ const wrap=$('kfWrap'),strip=$('kfStrip'),status=$('kfStatus');
+ strip.innerHTML='';kfCellEls=[];kfActiveIdx=-1;
+ wrap.style.display='block';strip.style.display='flex';
+ status.textContent='關鍵幀格生成中…';
+ const width=wrap.clientWidth||360;
+ const n=Math.max(8,Math.min(20,Math.round(width/64)));
+ const d=dur();
+ const cells=[];
+ for(let i=0;i<n;i++){
+  const t=Math.min(d-0.05,(i+0.5)*d/n);
+  const cell=document.createElement('div');
+  cell.className='kfCell';cell.title='跳去 '+fmt(t)+' 秒';
+  const cv=document.createElement('canvas');cv.width=160;cv.height=90;
+  const lab=document.createElement('div');lab.className='kfT';lab.textContent=fmtClock(t);
+  cell.appendChild(cv);cell.appendChild(lab);
+  cell.addEventListener('click',()=>kfSeek(t));
+  strip.appendChild(cell);cells.push({t,cv,cell});
+ }
+ kfCellEls=cells.map(c=>c.cell);
+ updateKfPlayhead(effectiveTime());
+ const hv=document.createElement('video');
+ hv.muted=true;hv.playsInline=true;hv.preload='auto';
+ hv.src=(usingProxy&&proxyUrl)?proxyUrl:srcUrl;
+ const cleanup=()=>{try{hv.pause();hv.removeAttribute('src');hv.load();}catch(_){}};
+ const waitEvent=(ev,ms)=>new Promise(res=>{
+  const to=setTimeout(()=>{hv.removeEventListener(ev,h);res(false);},ms);
+  const h=()=>{clearTimeout(to);res(true);};
+  hv.addEventListener(ev,h,{once:true});
+ });
+ try{
+  if(hv.readyState<1&&!await waitEvent('loadedmetadata',8000))throw new Error('kf-metadata-timeout');
+  if(gen!==kfGen){cleanup();return;}
+  let done=0;
+  for(const c of cells){
+   if(gen!==kfGen){cleanup();return;}
+   if(Math.abs(hv.currentTime-c.t)>0.01){
+    hv.currentTime=c.t;
+    await waitEvent('seeked',3000);
+   }
+   if(gen!==kfGen){cleanup();return;}
+   const ctx=c.cv.getContext('2d');
+   if(ctx&&hv.videoWidth){
+    // cover 裁切填滿 160x90，唔拉伸
+    const scale=Math.max(160/hv.videoWidth,90/hv.videoHeight);
+    const w=hv.videoWidth*scale,h=hv.videoHeight*scale;
+    ctx.drawImage(hv,(160-w)/2,(90-h)/2,w,h);
+   }
+   done++;
+   status.textContent='關鍵幀格生成中… '+done+'/'+n+'（撳格可跳去該時間）';
+   // 讓出主線程，唔好卡住播放/UI
+   await new Promise(r=>setTimeout(r,0));
+  }
+  if(gen!==kfGen){cleanup();return;}
+  status.textContent='撳幀格跳去該時間';
+ }catch(e){
+  if(gen!==kfGen){cleanup();return;}
+  console.warn('keyframe strip failed',e);
+  strip.style.display='none';
+  status.textContent='呢個瀏覽器抽唔到幀格，橫軸已隱藏（唔影響剪接）。';
+ }
+ cleanup();
+}
 document.addEventListener('keydown',e=>{
  const t=e.target;
  const inField=t&&(t.tagName==='INPUT'||t.tagName==='SELECT'||t.tagName==='TEXTAREA'||t.isContentEditable);
@@ -544,7 +647,7 @@ function render(){
 }
 $('clearAll').onclick=()=>{
  if(!confirm('確定全部清除？所有片段同已匯入影片都會移除，回到初始狀態。'))return;
- stopHold();cancelSeek();resetProxy();
+ stopHold();cancelSeek();resetProxy();resetKeyframes();
  clips=[];activeClip=-1;previewEnd=null;srcFile=null;srcName='video';srcWidth=0;srcHeight=0;srcDuration=0;
  v.pause();v.removeAttribute('src');v.load();
  if(srcUrl){URL.revokeObjectURL(srcUrl);srcUrl=null;}
