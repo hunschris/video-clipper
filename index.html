@@ -591,15 +591,41 @@ $('previewClip').onclick=()=>{const s=parseFloat($('start').value),e=parseFloat(
  if(!(e>s))return msg('結束時間要大過開始時間');cancelSeek();v.currentTime=s;previewEnd=e;v.play();};
 v.addEventListener('timeupdate',()=>{if(previewEnd&&v.currentTime>=previewEnd){v.pause();previewEnd=null;}});
 function msg(t){$('msg').textContent=t;}
-$('addClip').onclick=()=>{
+// 片段時間重疊提示：貼住（end==start）唔算重疊
+let editingClip=null;
+function overlapPairs(list){const out=[];for(let i=0;i<list.length;i++)for(let j=i+1;j<list.length;j++){const a=list[i],b=list[j];const s=Math.max(a.s,b.s),e=Math.min(a.e,b.e);if(e>s+1e-9)out.push({i,j,s,e});}return out;}
+function overlapsWith(s,e){const out=[];clips.forEach((c,i)=>{const os=Math.max(s,c.s),oe=Math.min(e,c.e);if(oe>os+1e-9)out.push({i,s:os,e:oe});});return out;}
+function overlapPrompt(title,lines,okText){return new Promise(res=>{
+ const ov=document.createElement('div');ov.className='ovl';
+ ov.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:9999';
+ ov.innerHTML='<div style="background:#1c2831;color:#e8ecef;border:1px solid #4a5d6a;border-radius:12px;padding:20px;max-width:90vw;white-space:pre-line;line-height:1.7"><b>⚠ '+title+'</b>\n'+lines+'<div style="display:flex;gap:10px;margin-top:16px"><button data-ok style="flex:1;padding:12px">'+okText+'</button><button data-cancel style="flex:1;padding:12px">取消</button></div></div>';
+ document.body.appendChild(ov);
+ const done=v=>{ov.remove();res(v);};
+ ov.querySelector('[data-ok]').onclick=()=>done(true);
+ ov.querySelector('[data-cancel]').onclick=()=>done(false);
+ ov.addEventListener('click',e=>{if(e.target===ov)done(false);});
+});}
+async function confirmOverlapAdd(s,e){const ov=overlapsWith(s,e);if(!ov.length)return true;
+ return overlapPrompt('呢段時間同已有片段重疊',
+  ov.map(o=>'第 '+(o.i+1)+' 段（'+fmt(clips[o.i].s)+'s → '+fmt(clips[o.i].e)+'s），重疊 '+fmt(o.s)+'s → '+fmt(o.e)+'s（'+fmt(o.e-o.s)+' 秒）').join('\n'),'照加');}
+async function confirmOverlapExport(){const pairs=overlapPairs(clips);if(!pairs.length)return true;
+ return overlapPrompt('有片段時間重疊',
+  pairs.map(p=>'第 '+(p.i+1)+' 段同第 '+(p.j+1)+' 段重疊 '+fmt(p.s)+'s → '+fmt(p.e)+'s（'+fmt(p.e-p.s)+' 秒）').join('\n'),'照匯出');}
+$('addClip').onclick=async()=>{
  const s=parseFloat($('start').value),e=parseFloat($('end').value);
  if(isNaN(s)||isNaN(e)||e<=s)return msg('時間唔啱：結束要大過開始');
  if(e>dur()+0.05)return msg('結束時間超過影片長度 '+fmt(dur())+' 秒');
+ if(!await confirmOverlapAdd(s,e)){
+  if(editingClip){clips.splice(Math.min(editingClip.i,clips.length),0,{s:editingClip.s,e:editingClip.e});editingClip=null;render();}
+  return msg('已取消加入（時間重疊）');
+ }
+ editingClip=null;
  clips.push({s,e});msg('');render();
 };
 function render(){
+ const ovSet=new Set();overlapPairs(clips).forEach(p=>{ovSet.add(p.i);ovSet.add(p.j);});
  $('clips').innerHTML=clips.map((c,i)=>
- `<div class="clip${i===activeClip?' active':''}" data-i="${i}"><span class="t">${i+1}. ${fmt(c.s)}s → ${fmt(c.e)}s（${fmt(c.e-c.s)}秒）</span>
+ `<div class="clip${i===activeClip?' active':''}" data-i="${i}"${ovSet.has(i)?' title="⚠ 同其他片段時間重疊"':''}><span class="t">${ovSet.has(i)?'⚠ ':''}${i+1}. ${fmt(c.s)}s → ${fmt(c.e)}s（${fmt(c.e-c.s)}秒）</span>
  <button data-a="up" data-i="${i}">↑</button><button data-a="down" data-i="${i}">↓</button>
  <button data-a="edit" data-i="${i}">改</button><button data-a="del" data-i="${i}">✕</button></div>`).join('');
  const tot=clips.reduce((a,c)=>a+c.e-c.s,0);
@@ -610,7 +636,7 @@ function render(){
   if(a==='del')clips.splice(i,1);
   if(a==='up'&&i>0)[clips[i-1],clips[i]]=[clips[i],clips[i-1]];
   if(a==='down'&&i<clips.length-1)[clips[i+1],clips[i]]=[clips[i],clips[i+1]];
-  if(a==='edit'){$('start').value=fmt(clips[i].s);$('end').value=fmt(clips[i].e);clips.splice(i,1);msg('已載入上面，改完撳「加入片段」');}
+  if(a==='edit'){editingClip={s:clips[i].s,e:clips[i].e,i};$('start').value=fmt(clips[i].s);$('end').value=fmt(clips[i].e);clips.splice(i,1);msg('已載入上面，改完撳「加入片段」');}
   render();});
  document.querySelectorAll('#clips .clip').forEach(el=>{
   const i=+el.dataset.i;
@@ -770,6 +796,7 @@ async function exportFast(){
  return {blob:new Blob([target.buffer],{type:'video/mp4'}),audioDropped:!!aTrack&&!hasAudio};
 }
 $('export').onclick=async()=>{
+ if(!await confirmOverlapExport())return msg('已取消匯出（片段時間重疊）');
  cancelSeek();
  $('export').disabled=true;$('result').innerHTML='';
  $('prog').style.display='block';$('progBar').style.width='0%';
